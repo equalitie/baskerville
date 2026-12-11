@@ -67,7 +67,7 @@ Emergency mode that shows Turnstile challenge to ALL visitors. Use this when you
 
 = My site is behind Cloudflare or Deflect. Does Baskerville see real visitor IPs? =
 
-Yes. On activation the plugin detects Cloudflare or Deflect from the request headers and then takes the visitor IP from CF-Connecting-IP (Cloudflare) or X-True-IP (Deflect) instead of the CDN edge address. If you put the site behind a CDN after activating the plugin, deactivate and re-activate it once from the admin panel.
+Yes. On activation the plugin detects Cloudflare or Deflect from the request headers and then takes the visitor IP from CF-Connecting-IP (Cloudflare) or X-True-IP (Deflect) instead of the CDN edge address. If that header is missing, the request is treated as coming directly to your server and its connection address is used; X-Forwarded-For is never used to identify visitors. If you put the site behind a CDN after activating the plugin, deactivate and re-activate it once from the admin panel.
 
 = Can a visitor get locked out of wp-admin? =
 
