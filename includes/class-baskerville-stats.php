@@ -497,7 +497,7 @@ class Baskerville_Stats
         // Only public HTML pages — without duplicating logic
         if (!$this->core->is_public_html_request()) return;
 
-        $ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+        $ip = Baskerville_Core::get_client_ip();
 
         // Skip logging for whitelisted IPs (performance optimization)
         if ($this->core->is_whitelisted_ip($ip)) return;

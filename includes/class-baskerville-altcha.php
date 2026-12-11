@@ -24,6 +24,7 @@ class Baskerville_Altcha {
 	private $borderline_max;
 	private $under_attack;
 	private $max_number;
+	private $require_click;
 	private $hmac_key;
 
 	/** @var Baskerville_Core */
@@ -47,6 +48,9 @@ class Baskerville_Altcha {
 		$this->borderline_max       = isset($options['turnstile_borderline_max']) ? (int) $options['turnstile_borderline_max'] : 70;
 		$this->under_attack         = isset($options['turnstile_under_attack']) ? (bool) $options['turnstile_under_attack'] : false;
 		$this->max_number           = isset($options['altcha_max_number']) ? (int) $options['altcha_max_number'] : 100000;
+		// Require an explicit checkbox click instead of auto-solving on page load.
+		// Many bots (incl. large botnets seen on Deflect) never interact with the page.
+		$this->require_click        = !empty($options['altcha_require_click']);
 		$this->core                 = $core;
 		$this->stats                = $stats;
 
@@ -241,7 +245,7 @@ class Baskerville_Altcha {
 		}
 
 		if ($this->core) {
-			$ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+			$ip = Baskerville_Core::get_client_ip();
 			if (!empty($ip)) {
 				$cached_ts = $this->core->fc_get("turnstile_pass:{$ip}");
 				if ($cached_ts) {
@@ -308,7 +312,7 @@ class Baskerville_Altcha {
 		$_COOKIE['baskerville_pass'] = $value;
 
 		if ($this->core) {
-			$ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+			$ip = Baskerville_Core::get_client_ip();
 			if (!empty($ip)) {
 				$this->core->fc_set("turnstile_pass:{$ip}", $timestamp, 86400);
 			}
@@ -397,7 +401,7 @@ class Baskerville_Altcha {
 						<altcha-widget
 							challengeurl="<?php echo esc_url($altcha_url); ?>"
 							name="altcha"
-							auto="onload"
+							<?php $this->print_auto_attr($this->is_escalated_visitor()); ?>
 						></altcha-widget>
 					</div>
 				</form>
@@ -522,6 +526,28 @@ class Baskerville_Altcha {
 
 	// ── Form widgets ──────────────────────────────────────────────────────────
 
+	/**
+	 * Was this visitor sent to the challenge by the firewall's escalation ladder
+	 * (honeypot suspect, burst)? Those must click — see Baskerville_Firewall::escalate_to_challenge().
+	 */
+	private function is_escalated_visitor() {
+		if (!$this->core) {
+			return false;
+		}
+		$ip = Baskerville_Core::get_client_ip();
+		return $ip !== '' && (bool) $this->core->fc_get("chal_click:{$ip}");
+	}
+
+	/**
+	 * Print the widget's auto attribute: auto-solve on load, or nothing (= user must click
+	 * the checkbox) when "Require click" is enabled or $force_click is set.
+	 */
+	public function print_auto_attr($force_click = false) {
+		if (!$this->require_click && !$force_click) {
+			echo 'auto="onload"';
+		}
+	}
+
 	public function render_altcha_widget() {
 		$altcha_url = home_url('/') . '?baskerville_altcha_challenge=1';
 		?>
@@ -529,7 +555,7 @@ class Baskerville_Altcha {
 			<altcha-widget
 				challengeurl="<?php echo esc_url($altcha_url); ?>"
 				name="altcha"
-				auto="onload"
+				<?php $this->print_auto_attr(); ?>
 			></altcha-widget>
 		</div>
 		<noscript>
@@ -618,7 +644,7 @@ class Baskerville_Altcha {
 	private function log_challenge_event($result, $reason) {
 		global $wpdb;
 
-		$ip             = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : '';
+		$ip             = Baskerville_Core::get_client_ip();
 		$baskerville_id = isset($_COOKIE['baskerville_id']) ? substr(sanitize_text_field(wp_unslash($_COOKIE['baskerville_id'])), 0, 100) : '';
 		$user_agent     = isset($_SERVER['HTTP_USER_AGENT']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])) : '';
 
@@ -659,7 +685,7 @@ class Baskerville_Altcha {
 	private function log_login_event($result, $form_type) {
 		global $wpdb;
 
-		$ip             = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : '';
+		$ip             = Baskerville_Core::get_client_ip();
 		$baskerville_id = isset($_COOKIE['baskerville_id']) ? substr(sanitize_text_field(wp_unslash($_COOKIE['baskerville_id'])), 0, 100) : '';
 		$user_agent     = isset($_SERVER['HTTP_USER_AGENT']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])) : '';
 		$country_code   = ($this->core && !empty($ip)) ? $this->core->get_country_by_ip($ip) : null;

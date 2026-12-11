@@ -205,12 +205,122 @@ class Baskerville_Firewall
 		exit;
 	}
 
-	public function pre_db_firewall(): void {
-		$ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
-		// Normalize IPv4-mapped IPv6 (::ffff:x.x.x.x) to plain IPv4
-		if (preg_match('/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i', $ip, $m)) {
-			$ip = $m[1];
+	/* ===== send 429 (per-request rate limit, no IP ban) and stop ===== */
+	private function send_429_and_exit(array $meta, int $retry_after): void {
+		$options     = get_option('baskerville_settings', array());
+		$ban_enabled = !isset($options['bot_protection_enabled']) || $options['bot_protection_enabled'];
+		if (!$ban_enabled) {
+			return;
 		}
+
+		if (!headers_sent()) {
+			status_header(429);
+			nocache_headers();
+			header('X-Accel-Expires: 0');
+			header('Content-Type: text/plain; charset=UTF-8');
+			header('Retry-After: ' . max(1, $retry_after));
+			if (!empty($meta['reason'])) header('X-Baskerville-Reason: ' . $meta['reason']);
+			if (isset($meta['score']))   header('X-Baskerville-Score: ' . (int)$meta['score']);
+			if (!empty($meta['cls']))    header('X-Baskerville-Class: ' . $meta['cls']);
+		}
+		esc_html_e( 'Too many requests - please slow down and try again shortly', 'baskerville-ai-security' );
+		echo "\n";
+		exit;
+	}
+
+	/* ===== Escalation ladder: challenge first, IP ban only as a last resort =====
+	 *
+	 * A false-positive IP ban is the worst outcome for a site owner: nobody notices the
+	 * protection, everybody notices the block — and one IP is often many people (mobile
+	 * CGNAT, offices, CDN edges). So suspicious visitors are challenged; a ban happens only
+	 * when an IP keeps getting challenged and never solves (a real flood).
+	 */
+
+	/**
+	 * The request looks proxied but no trusted CDN is configured: the IP we see is
+	 * probably a shared proxy/CDN edge — never ban it.
+	 */
+	private function proxy_ip_suspected(): bool {
+		$proxied = !empty($_SERVER['HTTP_X_FORWARDED_FOR'])
+			|| !empty($_SERVER['HTTP_X_REAL_IP'])
+			|| !empty($_SERVER['HTTP_CF_CONNECTING_IP'])
+			|| !empty($_SERVER['HTTP_X_DEFLECT_COUNTRY_CODE']);
+		if (!$proxied) {
+			return false;
+		}
+		$options = get_option('baskerville_settings', array());
+		return empty($options['trust_cf_ipcountry']) && empty($options['trust_deflect_country']);
+	}
+
+	/**
+	 * Send a suspicious visitor to the CAPTCHA challenge instead of banning it.
+	 *
+	 * Returns true  — visitor already holds a valid pass (caller lets it through).
+	 * Returns false — no challenge provider available (caller falls back to a
+	 *                 per-request 403/429; still no IP ban).
+	 * Otherwise redirects to the challenge and does not return.
+	 *
+	 * Last resort: more than N challenge redirects per minute for one IP without ever
+	 * solving = flood → short IP ban (skipped when the IP may be a shared proxy).
+	 */
+	private function escalate_to_challenge(string $ip, string $reason, array $evaluation, array $classification, string $ua): bool {
+		$challenge = $GLOBALS['baskerville_turnstile'] ?? null;
+		if (!$challenge || !$challenge->is_enabled()) {
+			return false;
+		}
+		if ($challenge->has_valid_pass()) {
+			return true;
+		}
+
+		$window = 60;
+		$limit  = max(5, (int) get_option('baskerville_challenge_flood_threshold', 30));
+		$served = $this->core->fc_inc_in_window("chal_served:{$ip}", $window);
+		if ($served > $limit && !$this->proxy_ip_suspected()) {
+			$ban_reason = "challenge-flood>{$limit}/{$window}s:{$reason}";
+			$ttl        = (int) get_option('baskerville_ban_ttl_sec', 600);
+			$this->set_ban($ip, $ban_reason, $ttl, [
+				'score' => (int)($evaluation['score'] ?? 0),
+				'cls'   => (string)($classification['classification'] ?? 'bot'),
+			]);
+			$this->blocklog_once($ip, $ban_reason, $evaluation, $classification, $ua);
+			$this->send_403_and_exit([
+				'reason' => $ban_reason,
+				'score'  => $evaluation['score'] ?? null,
+				'cls'    => $classification['classification'] ?? null,
+				'until'  => time() + $ttl,
+			]);
+		}
+
+		// Escalated visitors must click the widget (Altcha): bots that never interact
+		// with the page stay stuck on the challenge.
+		$this->core->fc_set("chal_click:{$ip}", 1, 86400);
+
+		if (defined('BASKERVILLE_DEBUG') && BASKERVILLE_DEBUG) {
+			wpsec_log("[escalate] {$ip} → challenge ({$reason})");
+		}
+		$challenge->redirect_to_challenge();
+		exit; // both providers exit; defensive
+	}
+
+	/**
+	 * Burst response: browser-like clients get the challenge; everything else (or when no
+	 * challenge provider is available) gets a per-request 429. Never a direct IP ban.
+	 * Returns only if the visitor holds a valid challenge pass.
+	 */
+	private function challenge_or_rate_limit(string $ip, string $reason, array $evaluation, array $classification, string $ua, bool $browser_like, int $retry_after): void {
+		if ($browser_like && $this->escalate_to_challenge($ip, $reason, $evaluation, $classification, $ua)) {
+			return; // holds a valid pass
+		}
+		$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
+		$this->send_429_and_exit([
+			'reason' => $reason,
+			'score'  => $evaluation['score'] ?? null,
+			'cls'    => $classification['classification'] ?? null,
+		], $retry_after);
+	}
+
+	public function pre_db_firewall(): void {
+		$ip = Baskerville_Core::get_client_ip(); // already normalized (::ffff: → IPv4)
 
 		if ($ip === '') return;
 
@@ -279,7 +389,28 @@ class Baskerville_Firewall
 		// bypasses the firewall AND misses the nginx page cache (query string ≠ ""),
 		// forcing a full WP bootstrap every time — a trivial FPM pool saturation attack.
 		// verified_bot bans are exempt so Googlebot/Bingbot are never blocked here.
-		if ($ban = $this->get_ban($ip)) {
+		$ban = $this->get_ban($ip);
+		if ($ban && ($ban['reason'] ?? '') === 'honeypot') {
+			// Legacy: honeypot used to ban for 24h. It now only marks the IP as a suspect
+			// (challenged below) — convert bans issued by older versions.
+			$left = max(60, (int)($ban['until'] ?? 0) - time());
+			$this->core->fc_delete("ban:{$ip}");
+			$this->core->fc_set("suspect:{$ip}", ['reason' => 'honeypot', 'until' => time() + $left], $left);
+			$ban = null;
+		}
+		if ($ban) {
+			// Exception: the ALTCHA widget challenge JSON (used by the wp-login/register
+			// form CAPTCHA). wp-login.php itself bypasses the firewall above, but the widget
+			// fetches its challenge from /?baskerville_altcha_challenge=1 — if that 403s the
+			// widget shows "Verification failed" and a banned admin can never log in.
+			// Rate-limited per IP so it can't be used for the FPM-saturation flood described above.
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$is_altcha_json = filter_has_var(INPUT_GET, 'baskerville_altcha_challenge')
+				|| preg_match('~^/baskerville-altcha-challenge/?$~', (string) (parse_url($request_uri, PHP_URL_PATH) ?? ''));
+			if ($is_altcha_json && $this->core->fc_inc_in_window("altcha_json_banned:{$ip}", 60) <= 20) {
+				return;
+			}
+
 			if (($ban['cls'] ?? '') !== 'verified_bot') {
 				$this->send_403_and_exit([
 					'reason' => 'cached-ban:' . ($ban['reason'] ?? ''),
@@ -385,12 +516,9 @@ class Baskerville_Firewall
 					$evaluation = $this->aiua->baskerville_score_fp(['fingerprint' => []], ['headers' => $headers]);
 					$classification = $this->aiua->classify_client(['fingerprint' => []], ['headers' => $headers]);
 					$reason = "{$reason_prefix}:{$country}";
-					$ttl = (int) get_option('baskerville_ban_ttl_sec', 600);
 
-					$this->set_ban($ip, $reason, $ttl, [
-						'score' => (int)($evaluation['score'] ?? 0),
-						'cls'   => 'geo-banned',
-					]);
+					// Explicit admin policy → 403 for this request. No IP ban: the country
+					// lookup is cached, and a ban would outlive a policy change.
 					$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
 
 					// Use dedicated GeoIP blocking function - always blocks regardless of ban_bots_403 setting
@@ -398,7 +526,6 @@ class Baskerville_Firewall
 						'reason' => $reason,
 						'score'  => $evaluation['score'] ?? null,
 						'cls'    => 'geo-banned',
-						'until'  => time() + $ttl,
 					]);
 				}
 			}
@@ -428,17 +555,13 @@ class Baskerville_Firewall
 				if ($block_unverified) {
 					$evaluation   = $this->aiua->baskerville_score_fp(['fingerprint' => []], ['headers' => $headers]);
 					$reason       = 'ai-bot-ip-mismatch:' . $company;
-					$ttl          = (int) get_option('baskerville_ban_ttl_sec', 600);
-					$this->set_ban($ip, $reason, $ttl, [
-						'score' => (int)($evaluation['score'] ?? 0),
-						'cls'   => 'ai-bot-ip-mismatch',
-					]);
+					// Block this request by UA signature; no IP ban (the IP may be shared
+					// with humans behind the same NAT).
 					$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
 					$this->send_403_and_exit([
 						'reason' => $reason,
 						'score'  => $evaluation['score'] ?? null,
 						'cls'    => 'ai-bot-ip-mismatch',
-						'until'  => time() + $ttl,
 					]);
 				}
 				// block_ai_bot_unverified is off → fall through to main mode below
@@ -473,17 +596,12 @@ class Baskerville_Firewall
 				if ($should_block) {
 					$evaluation = $this->aiua->baskerville_score_fp(['fingerprint' => []], ['headers' => $headers]);
 					$reason     = "{$reason_prefix}:{$company}";
-					$ttl        = (int) get_option('baskerville_ban_ttl_sec', 600);
-					$this->set_ban($ip, $reason, $ttl, [
-						'score' => (int)($evaluation['score'] ?? 0),
-						'cls'   => 'ai-bot-banned',
-					]);
+					// Block this request by UA signature; no IP ban.
 					$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
 					$this->send_403_and_exit([
 						'reason' => $reason,
 						'score'  => $evaluation['score'] ?? null,
 						'cls'    => 'ai-bot-banned',
-						'until'  => time() + $ttl,
 					]);
 				}
 			}
@@ -500,6 +618,22 @@ class Baskerville_Firewall
 		// Burst protection and bot detection only apply to public HTML pages
 		if (!$this->core->is_public_html_request()) {
 			return;
+		}
+
+		// Honeypot suspects (Bot & Access Control layer): the IP followed the hidden
+		// honeypot link — challenge it (click required) instead of banning. Humans behind
+		// the same IP pass with one click; bots that never interact stay stuck.
+		if ($bot_control_enabled && ($suspect = $this->core->fc_get("suspect:{$ip}"))) {
+			$s_ua = sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'] ?? ''));
+			$s_reason = 'suspect:' . (is_array($suspect) ? ($suspect['reason'] ?? 'honeypot') : 'honeypot');
+			// true = holds a pass → continue normal checks; false = no provider → log-only
+			$this->escalate_to_challenge(
+				$ip,
+				$s_reason,
+				['score' => 100, 'reasons' => [$s_reason]],
+				['classification' => 'suspect', 'reason' => $s_reason],
+				$s_ua
+			);
 		}
 
 		// DDoS Protection gate — pattern-based checks (burst, scoring, challenge).
@@ -641,37 +775,9 @@ class Baskerville_Firewall
 			$cnt        = $this->core->fc_inc_in_window("nocookie_burst:{$ip}", $window_sec);
 
 			if ($cnt > $threshold) {
-				$evaluation     = $this->aiua->baskerville_score_fp(['fingerprint' => []], ['headers' => $headers]);
-				$classification = $this->aiua->classify_client(['fingerprint' => []], ['headers' => $headers]);
-				$cls = $classification['classification'] ?? 'bot';
-
-				// If classified as human, try Turnstile challenge instead of banning
-				if ($cls === 'human' && isset($GLOBALS['baskerville_turnstile'])) {
-					$turnstile = $GLOBALS['baskerville_turnstile'];
-					if ($turnstile->is_enabled()) {
-						if ($turnstile->has_valid_pass()) {
-							// Already passed Turnstile - allow through, don't ban
-							return;
-						}
-						$turnstile->redirect_to_challenge();
-					}
-				}
-
-				// Not human or Turnstile not available - ban
 				$reason = "no-cookie-burst>{$threshold}/{$window_sec}s";
-				$ttl    = (int) get_option('baskerville_ban_ttl_sec', 600);
-
-				$this->set_ban($ip, $reason, $ttl, [
-					'score' => (int)($evaluation['score'] ?? 0),
-					'cls'   => (string)$cls,
-				]);
-				$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
-				$this->send_403_and_exit([
-					'reason' => $reason,
-					'score'  => $evaluation['score'] ?? null,
-					'cls'    => $cls,
-					'until'  => time() + $ttl,
-				]);
+				$this->challenge_or_rate_limit($ip, $reason, $evaluation, $classification, $ua, $looks_like_browser, $window_sec);
+				return; // holds a valid pass
 			}
 		}
 
@@ -683,38 +789,9 @@ class Baskerville_Firewall
 			$cnt        = $this->core->fc_inc_in_window("nojs_cnt:{$ip}", $window_sec);
 
 			if ($cnt > $threshold) {
-				// Evaluation by server headers (without JS)
-				$evaluation     = $this->aiua->baskerville_score_fp(['fingerprint' => []], ['headers' => $headers]);
-				$classification = $this->aiua->classify_client(['fingerprint' => []], ['headers' => $headers]);
-				$cls = $classification['classification'] ?? 'unknown';
-
-				// If classified as human, try Turnstile challenge instead of banning
-				if ($cls === 'human' && isset($GLOBALS['baskerville_turnstile'])) {
-					$turnstile = $GLOBALS['baskerville_turnstile'];
-					if ($turnstile->is_enabled()) {
-						if ($turnstile->has_valid_pass()) {
-							// Already passed Turnstile - allow through, don't ban
-							return;
-						}
-						$turnstile->redirect_to_challenge();
-					}
-				}
-
-				// Not human or Turnstile not available - ban
 				$reason = "nojs-burst>{$threshold}/{$window_sec}s";
-				$ttl    = (int) get_option('baskerville_ban_ttl_sec', 600);
-
-				$this->set_ban($ip, $reason, $ttl, [
-					'score' => (int)($evaluation['score'] ?? 0),
-					'cls'   => (string)$cls,
-				]);
-				$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
-				$this->send_403_and_exit([
-					'reason' => $reason,
-					'score'  => $evaluation['score'] ?? null,
-					'cls'    => $cls,
-					'until'  => time() + $ttl,
-				]);
+				$this->challenge_or_rate_limit($ip, $reason, $evaluation, $classification, $ua, $looks_like_browser, $window_sec);
+				return; // holds a valid pass
 			}
 		}
 
@@ -758,37 +835,9 @@ class Baskerville_Firewall
 			$cnt        = $this->core->fc_inc_in_window($key, $window_sec);
 
 			if ($no_cookie && $cnt > $threshold) {
-				$evaluation     = $this->aiua->baskerville_score_fp(['fingerprint' => []], ['headers' => $headers]);
-				$classification = $this->aiua->classify_client(['fingerprint' => []], ['headers' => $headers]);
-				$cls = $classification['classification'] ?? 'bot';
-
-				// If classified as human, try Turnstile challenge instead of banning
-				if ($cls === 'human' && isset($GLOBALS['baskerville_turnstile'])) {
-					$turnstile = $GLOBALS['baskerville_turnstile'];
-					if ($turnstile->is_enabled()) {
-						if ($turnstile->has_valid_pass()) {
-							// Already passed Turnstile - allow through, don't ban
-							return;
-						}
-						$turnstile->redirect_to_challenge();
-					}
-				}
-
-				// Not human or Turnstile not available - ban
-				$reason         = "nonbrowser-ua-burst>{$threshold}/{$window_sec}s";
-				$ttl            = (int) get_option('baskerville_ban_ttl_sec', 600);
-
-				$this->set_ban($ip, $reason, $ttl, [
-					'score' => (int)($evaluation['score'] ?? 0),
-					'cls'   => (string)$cls,
-				]);
-				$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
-				$this->send_403_and_exit([
-					'reason' => $reason,
-					'score'  => $evaluation['score'] ?? null,
-					'cls'    => $cls,
-					'until'  => time() + $ttl,
-				]);
+				// Non-browser client: a challenge is pointless — rate-limit this request only.
+				$reason = "nonbrowser-ua-burst>{$threshold}/{$window_sec}s";
+				$this->challenge_or_rate_limit($ip, $reason, $evaluation, $classification, $ua, false, $window_sec);
 			}
 			// threshold not exceeded yet — allow through
 		}
@@ -826,42 +875,25 @@ class Baskerville_Firewall
 				}
 			}
 
-			// Ban only if threshold exceeded
+			// Threshold exceeded → challenge (browser-like UA) or per-request 429
 			if ($cnt > $threshold) {
 				$reason = $ban_all_bots ? 'classified-bot-burst' : 'classified-bad-bot-burst';
-				$ttl    = (int) get_option('baskerville_ban_ttl_sec', 600);
-
-				$this->set_ban($ip, $reason, $ttl, [
-					'score' => $risk,
-					'cls'   => (string)($classification['classification'] ?? 'bot'),
-				]);
-				$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
-				$this->send_403_and_exit([
-					'reason' => $reason,
-					'score'  => $risk,
-					'cls'    => $classification['classification'] ?? null,
-					'until'  => time() + $ttl,
-				]);
+				$this->challenge_or_rate_limit($ip, $reason, $evaluation, $classification, $ua, $looks_like_browser, $window_sec);
+				return; // holds a valid pass
 			}
 		}
 
 		// 6) Instant ban for high-risk non-browser visitors
 		$instant_ban_threshold = isset($options['instant_ban_threshold']) ? (int) $options['instant_ban_threshold'] : 85;
 		if ($risk >= $instant_ban_threshold && !$looks_like_browser && !$verified_crawler) {
-			// Very suspicious — block immediately without waiting for burst
+			// Very suspicious — 403 this request (no IP ban: the next request is
+			// evaluated on its own, so a shared IP doesn't take others down with it).
 			$reason = "high-risk-nonbrowser>={$instant_ban_threshold}";
-			$ttl    = (int) get_option('baskerville_ban_ttl_sec', 600);
-
-			$this->set_ban($ip, $reason, $ttl, [
-				'score' => $risk,
-				'cls'   => (string)($classification['classification'] ?? 'bot'),
-			]);
 			$this->blocklog_once($ip, $reason, $evaluation, $classification, $ua);
 			$this->send_403_and_exit([
 				'reason' => $reason,
 				'score'  => $risk,
 				'cls'    => $classification['classification'] ?? null,
-				'until'  => time() + $ttl,
 			]);
 		}
 

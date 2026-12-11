@@ -65,7 +65,7 @@ class Baskerville_Honeypot {
 			return;
 		}
 
-		$ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+		$ip = Baskerville_Core::get_client_ip();
 		if (!$ip) {
 			return;
 		}
@@ -151,19 +151,18 @@ class Baskerville_Honeypot {
 			$block_reason
 		);
 
-		// Ban if enabled (default: 24 hours)
+		// Mark as suspect if enabled (default: 24 hours). No IP ban: one honeypot hit may come
+		// from a shared IP (mobile CGNAT, office, CDN edge) or a prefetcher. The firewall
+		// challenges suspects (click required) on their next page view instead — humans pass,
+		// bots that never interact stay stuck. See Baskerville_Firewall::escalate_to_challenge().
 		if ($bot_control_enabled && $bot_protection_enabled && $honeypot_ban_enabled) {
-			$ban_ttl = (int)get_option('baskerville_honeypot_ban_ttl', 86400); // 24 hours default
-			$this->core->fc_set("ban:{$ip}", [
+			$ttl = (int)get_option('baskerville_honeypot_ban_ttl', 86400); // 24 hours default
+			$this->core->fc_set("suspect:{$ip}", [
 				'reason' => 'honeypot',
-				'score'  => 100,
-				'cls'    => 'ai_bot',
-				'until'  => time() + $ban_ttl,
-			], $ban_ttl);
+				'until'  => time() + $ttl,
+			], $ttl);
 
-			// error_log("Baskerville Honeypot: BANNED IP $ip for {$ban_ttl} seconds (honeypot-triggered)");
-
-			// Send 403 response
+			// The trap URL itself still answers 403 (only this URL — not the IP).
 			status_header(403);
 			nocache_headers();
 			header('X-Accel-Expires: 0');

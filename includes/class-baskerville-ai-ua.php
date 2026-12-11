@@ -953,7 +953,7 @@ class Baskerville_AI_UA {
         }
         if (!$is_nonbrowser_client && strlen(trim($ua_lower)) < 6) { $is_nonbrowser_client = true; }
 
-        $ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+        $ip = Baskerville_Core::get_client_ip();
         // Normalize IPv4-mapped IPv6 to plain IPv4
         if (preg_match('/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i', $ip, $m)) {
             $ip = $m[1];

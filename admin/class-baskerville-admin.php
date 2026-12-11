@@ -953,6 +953,14 @@ class Baskerville_Admin {
 			$sanitized['altcha_enabled'] = isset($existing['altcha_enabled']) ? $existing['altcha_enabled'] : true;
 		}
 
+		// Same provider gating as altcha_enabled: the hidden "0" input would otherwise
+		// reset this while Turnstile is selected.
+		if ($sanitized['challenge_provider'] === 'altcha' && isset($input['altcha_require_click'])) {
+			$sanitized['altcha_require_click'] = (bool) $input['altcha_require_click'];
+		} else {
+			$sanitized['altcha_require_click'] = !empty($existing['altcha_require_click']);
+		}
+
 		if (isset($input['altcha_max_number'])) {
 			$sanitized['altcha_max_number'] = max(10000, min(5000000, (int) $input['altcha_max_number']));
 		} else {
@@ -1771,7 +1779,7 @@ class Baskerville_Admin {
 			if (class_exists('GeoIp2\Database\Reader')) {
 				// Try a test lookup
 				try {
-					$current_ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+					$current_ip = Baskerville_Core::get_client_ip();
 					$reader = new \GeoIp2\Database\Reader($db_path);
 					$record = $reader->country($current_ip);
 					return array('source' => 'MaxMind GeoLite2', 'available' => true, 'country' => $record->country->isoCode);
@@ -1792,7 +1800,7 @@ class Baskerville_Admin {
 			$deflect = new Baskerville_Deflect_GeoIP();
 			if ($deflect->is_installed()) {
 				try {
-					$current_ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+					$current_ip = Baskerville_Core::get_client_ip();
 					$country = $deflect->lookup($current_ip);
 					return array('source' => 'Deflect GeoIP', 'available' => true, 'country' => $country);
 				} catch (\Exception $e) {
@@ -3156,7 +3164,7 @@ class Baskerville_Admin {
 
 	private function render_geoip_test_tab() {
 		// Get current visitor IP
-		$visitor_ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+		$visitor_ip = Baskerville_Core::get_client_ip();
 
 		// Check if testing a custom IP (via POST)
 		$test_ip = '';
@@ -3928,7 +3936,7 @@ class Baskerville_Admin {
 										<?php esc_html_e('Ban all bots detected (not just "bad bots")', 'baskerville-ai-security'); ?>
 									</label>
 									<p class="description">
-										<?php esc_html_e('When enabled, all visitors classified as "bot" (score ≥70) will be banned after exceeding burst threshold. This includes crawlers like SemrushBot, AhrefsBot, MJ12bot, etc.', 'baskerville-ai-security'); ?>
+										<?php esc_html_e('When enabled, all visitors classified as "bot" (score ≥70) are challenged (or rate-limited, for non-browser clients) after exceeding the burst threshold. This includes crawlers like SemrushBot, AhrefsBot, MJ12bot, etc.', 'baskerville-ai-security'); ?>
 									</p>
 								</td>
 							</tr>
@@ -4382,6 +4390,7 @@ class Baskerville_Admin {
 		$turnstile_enabled  = isset($options['turnstile_enabled']) ? $options['turnstile_enabled'] : false;
 		$altcha_enabled     = !isset($options['altcha_enabled']) || $options['altcha_enabled'];
 		$altcha_max_number  = isset($options['altcha_max_number']) ? (int) $options['altcha_max_number'] : 100000;
+		$altcha_req_click   = !empty($options['altcha_require_click']);
 		$site_key           = isset($options['turnstile_site_key']) ? $options['turnstile_site_key'] : '';
 		$secret_key         = isset($options['turnstile_secret_key']) ? $options['turnstile_secret_key'] : '';
 		?>
@@ -4447,6 +4456,24 @@ class Baskerville_Admin {
 							</div>
 							<p class="description baskerville-mt-10">
 								<?php esc_html_e('Show Altcha widget on: wp-login.php, Registration, Comment form.', 'baskerville-ai-security'); ?>
+							</p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e('Require click', 'baskerville-ai-security'); ?></th>
+						<td>
+							<div class="baskerville-toggle-label">
+								<input type="hidden" name="baskerville_settings[altcha_require_click]" value="0">
+								<label class="baskerville-toggle-switch">
+									<input type="checkbox" name="baskerville_settings[altcha_require_click]" value="1" <?php checked($altcha_req_click, true); ?> />
+									<span class="baskerville-toggle-slider-regular"></span>
+								</label>
+								<span class="baskerville-toggle-text">
+									<?php echo $altcha_req_click ? esc_html__('ON', 'baskerville-ai-security') : esc_html__('OFF', 'baskerville-ai-security'); ?>
+								</span>
+							</div>
+							<p class="description baskerville-mt-10">
+								<?php esc_html_e('Visitors must click the checkbox to start verification instead of it solving automatically on page load. Stops bots that never interact with the page. Applies to forms and the challenge page.', 'baskerville-ai-security'); ?>
 							</p>
 						</td>
 					</tr>
@@ -4710,7 +4737,7 @@ class Baskerville_Admin {
 
 			<?php if ($challenge_provider === 'altcha'): ?>
 
-				<p><?php esc_html_e('The Altcha PoW widget should appear below and solve automatically:', 'baskerville-ai-security'); ?></p>
+				<p><?php esc_html_e('The Altcha PoW widget should appear below and solve automatically (or after a click if "Require click" is on):', 'baskerville-ai-security'); ?></p>
 
 				<div id="altcha-test-container" class="baskerville-test-container">
 					<?php
@@ -4721,7 +4748,7 @@ class Baskerville_Admin {
 					<altcha-widget
 						challengeurl="<?php echo esc_url(home_url('/?baskerville_altcha_challenge=1')); ?>"
 						name="altcha-test"
-						auto="onload"
+						<?php if (empty($options['altcha_require_click'])) echo 'auto="onload"'; ?>
 					></altcha-widget>
 				</div>
 
@@ -5046,7 +5073,7 @@ class Baskerville_Admin {
 	/* ===== IP Whitelist Tab ===== */
 	private function render_ip_whitelist_tab() {
 		$whitelist = get_option('baskerville_ip_whitelist', '');
-		$current_ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+		$current_ip = (Baskerville_Core::get_client_ip() ?: 'unknown');
 		$ips_array = array_filter(preg_split('~[\s,]+~', $whitelist));
 
 		// Handle form submission
@@ -5275,7 +5302,7 @@ class Baskerville_Admin {
 					<strong><?php esc_html_e('Your Current IP:', 'baskerville-ai-security'); ?></strong>
 					<code class="baskerville-code">
 						<?php
-						echo esc_html(sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? 'unknown')));
+						echo esc_html((Baskerville_Core::get_client_ip() ?: 'unknown'));
 						?>
 					</code>
 				</div>
@@ -5828,10 +5855,10 @@ done
 		<div id="bsk-honeypot-ban-card" style="padding:14px 16px; border:1px solid #e5e7eb; border-radius:6px; background:#fafafa;">
 			<div style="display:flex; align-items:center; gap:12px;">
 				<?php $this->render_inline_toggle('baskerville_settings[honeypot_ban]', $ban_enabled, 'bsk-card-toggle'); ?>
-				<strong><?php esc_html_e('Block IPs that trigger honeypot', 'baskerville-ai-security'); ?></strong>
+				<strong><?php esc_html_e('Challenge IPs that trigger honeypot', 'baskerville-ai-security'); ?></strong>
 			</div>
 			<p class="description" style="margin:6px 0 0 0;">
-				<?php esc_html_e('When enabled, IPs accessing the honeypot will be blocked for 24 hours.', 'baskerville-ai-security'); ?><br>
+				<?php esc_html_e('When enabled, IPs accessing the honeypot must pass a click CAPTCHA on their pages for 24 hours (no IP ban — real visitors sharing the IP get through with one click).', 'baskerville-ai-security'); ?><br>
 				<?php esc_html_e('When disabled, the visit is still logged as AI bot.', 'baskerville-ai-security'); ?>
 			</p>
 		</div>
@@ -6118,7 +6145,7 @@ done
 		}
 
 		// Always clear the admin's own IP entry (covers file-cache installs too)
-		$admin_ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+		$admin_ip = Baskerville_Core::get_client_ip();
 		if (!empty($admin_ip)) {
 			$core->fc_delete("turnstile_pass:{$admin_ip}");
 		}

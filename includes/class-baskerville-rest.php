@@ -51,7 +51,7 @@ class Baskerville_REST {
             return null; // DDoS protection or rate limiting disabled
         }
 
-        $ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+        $ip = Baskerville_Core::get_client_ip();
 
         // Check if IP is whitelisted
         if ($this->core->is_whitelisted_ip($ip)) {
@@ -103,7 +103,7 @@ class Baskerville_REST {
             return new WP_REST_Response(['error' => 'empty_payload'], 400);
         }
 
-        $ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+        $ip = Baskerville_Core::get_client_ip();
         $headers = [
             'accept'          => sanitize_text_field(wp_unslash($_SERVER['HTTP_ACCEPT'] ?? '')),
             'accept_language' => sanitize_text_field(wp_unslash($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '')),

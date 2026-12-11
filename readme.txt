@@ -3,7 +3,7 @@ Contributors: equalitie, burdianov, mazhurin
 Tags: security, captcha, spam protection, firewall, anti-bot
 Requires at least: 6.4
 Tested up to: 7.1
-Stable tag: 1.0.6
+Stable tag: 1.0.7
 Requires PHP: 7.4
 License: GPL v3
 
@@ -20,7 +20,7 @@ Baskerville is a comprehensive WordPress security plugin that protects your site
 * **GeoIP Access Control** - Block or allow traffic by country, built-in GeoIP with no external API required
 * **CAPTCHA Challenge** - Altcha (built-in, no account needed) or Cloudflare Turnstile (optional)
 * **Per-Provider AI Bot Rules** - Allow, challenge, or block by AI company (OpenAI, Meta, Google, and others)
-* **Honeypot Detection** - Hidden links to catch automated crawlers
+* **Honeypot Detection** - Hidden links to catch automated crawlers; visitors who follow them must pass a click CAPTCHA (no IP ban)
 * **Live Traffic Feed** - Every request, score, classification, and decision in real time
 * **High-Risk Page Protection** - Login, registration, and comment pages hardened automatically
 * **Under Attack Mode** - Emergency mode to challenge all visitors
@@ -32,7 +32,9 @@ Baskerville is a comprehensive WordPress security plugin that protects your site
 
 * 0-39: Likely human (allowed)
 * 40-70: Borderline (optional Turnstile challenge)
-* 71-100: Likely bot (blocked)
+* 71-100: Likely bot (challenged, or rate-limited for non-browser clients)
+
+**Blocking philosophy:** an IP ban is the last resort. One IP is often many people (mobile carriers, offices, CDN edges), so suspicious visitors are challenged first — real people pass with one click. An IP is banned (briefly, 10 minutes by default) only when it keeps getting challenged without ever solving.
 
 **Performance:**
 
@@ -62,6 +64,14 @@ Visitors with borderline bot scores (default 40-70) are shown a Cloudflare Turns
 = What is Under Attack Mode? =
 
 Emergency mode that shows Turnstile challenge to ALL visitors. Use this when your site is under active attack.
+
+= My site is behind Cloudflare or Deflect. Does Baskerville see real visitor IPs? =
+
+Yes. On activation the plugin detects Cloudflare or Deflect from the request headers and then takes the visitor IP from CF-Connecting-IP (Cloudflare) or the last X-Forwarded-For entry (Deflect) instead of the CDN edge address. If you put the site behind a CDN after activating the plugin, deactivate and re-activate it once from the admin panel.
+
+= Can a visitor get locked out of wp-admin? =
+
+No. The login page and the Altcha challenge it needs are always reachable, even for an IP that is temporarily banned.
 
 = Will this slow down my site? =
 
@@ -129,6 +139,15 @@ Statistics are automatically deleted after the retention period you configure (d
 * Consider adding disclosure to your site's privacy policy
 
 == Changelog ==
+= 1.0.7 =
+* Fix: behind Cloudflare/Deflect, the CDN edge IP was treated as the visitor IP — one bot could get an edge IP banned and take the site down for everyone using it. The real client IP is now taken from CF-Connecting-IP (Cloudflare) or the rightmost X-Forwarded-For entry (Deflect), based on the CDN detected at activation; client-supplied headers are never trusted on their own
+* Fix: a banned IP could not log in — the login page opened, but the Altcha widget's challenge request was blocked ("Verification failed"). The challenge endpoint is now reachable for banned IPs (rate-limited to 20/min)
+* Change: IP bans are now the last resort. Honeypot hits mark the IP as a suspect and require a click CAPTCHA for 24h instead of a 24h ban; burst detections challenge browser clients and return 429 to non-browser clients; high-risk, AI-bot and GeoIP blocks apply to the request only. An IP is banned only after repeatedly failing to solve the challenge (more than 30 challenge redirects per minute)
+* Change: no IP ban when the request looks proxied but no trusted CDN is configured (the visible IP may be shared)
+* Change: existing 24h honeypot bans are converted to suspect marks on upgrade
+* New: "Require click" option for Altcha — visitors must click the checkbox instead of the widget solving automatically on load. Escalated visitors (honeypot, bursts) always have to click
+* Improvement: IPv4-mapped IPv6 addresses (::ffff:x.x.x.x) are normalized consistently across all components
+
 = 1.0.6 =
 * Security: removed trust of spoofable X-Country-Code and CF-IPCountry headers — only server-set GEOIP2_COUNTRY_CODE, GEOIP_COUNTRY_CODE and X-Deflect-Country-Code are trusted
 * Security: AJAX live feed and live stats endpoints now require manage_options capability and nonce
