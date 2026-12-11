@@ -33,10 +33,9 @@ class Baskerville_Core {
      * per-request header presence is never trusted on its own (a client could fake it).
      *
      * - Cloudflare: CF-Connecting-IP (set/overwritten by Cloudflare, not client-controlled).
-     * - Deflect: X-True-IP (set by the Deflect edge to the client address, per the
-     *   Deflect team). Fallback: the RIGHTMOST X-Forwarded-For entry — nginx
-     *   $proxy_add_x_forwarded_for appends the TCP peer address to whatever the client
-     *   sent, so entries to the left may be forged, the last one may not.
+     * - Deflect: X-True-IP only (set by the Deflect edge to the client address, per the
+     *   Deflect team). X-Forwarded-For from Deflect is NOT reliable — never use it.
+     *   No X-True-IP → the request likely reached the origin directly → REMOTE_ADDR.
      * - Otherwise (or if the header is missing/invalid): REMOTE_ADDR.
      */
     public static function get_client_ip(): string {
@@ -50,10 +49,9 @@ class Baskerville_Core {
 
         $has_cf   = !empty($_SERVER['HTTP_CF_CONNECTING_IP']);
         $has_true = !empty($_SERVER['HTTP_X_TRUE_IP']);
-        $has_xff  = !empty($_SERVER['HTTP_X_FORWARDED_FOR']);
 
         // Only touch options when a proxy header is present — keeps the hot path cheap.
-        if ($has_cf || $has_true || $has_xff) {
+        if ($has_cf || $has_true) {
             $options = get_option('baskerville_settings', array());
 
             if ($has_cf && !empty($options['trust_cf_ipcountry'])) {
@@ -61,16 +59,10 @@ class Baskerville_Core {
                 if (filter_var($cf, FILTER_VALIDATE_IP)) {
                     $ip = $cf;
                 }
-            } elseif (!empty($options['trust_deflect_country'])) {
-                $true_ip = $has_true ? trim(sanitize_text_field(wp_unslash($_SERVER['HTTP_X_TRUE_IP']))) : '';
-                if ($true_ip !== '' && filter_var($true_ip, FILTER_VALIDATE_IP)) {
+            } elseif ($has_true && !empty($options['trust_deflect_country'])) {
+                $true_ip = trim(sanitize_text_field(wp_unslash($_SERVER['HTTP_X_TRUE_IP'])));
+                if (filter_var($true_ip, FILTER_VALIDATE_IP)) {
                     $ip = $true_ip;
-                } elseif ($has_xff) {
-                    $parts = explode(',', sanitize_text_field(wp_unslash($_SERVER['HTTP_X_FORWARDED_FOR'])));
-                    $last  = trim((string) end($parts));
-                    if (filter_var($last, FILTER_VALIDATE_IP)) {
-                        $ip = $last;
-                    }
                 }
             }
         }

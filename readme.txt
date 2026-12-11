@@ -67,7 +67,7 @@ Emergency mode that shows Turnstile challenge to ALL visitors. Use this when you
 
 = My site is behind Cloudflare or Deflect. Does Baskerville see real visitor IPs? =
 
-Yes. On activation the plugin detects Cloudflare or Deflect from the request headers and then takes the visitor IP from CF-Connecting-IP (Cloudflare) or the last X-Forwarded-For entry (Deflect) instead of the CDN edge address. If you put the site behind a CDN after activating the plugin, deactivate and re-activate it once from the admin panel.
+Yes. On activation the plugin detects Cloudflare or Deflect from the request headers and then takes the visitor IP from CF-Connecting-IP (Cloudflare) or X-True-IP (Deflect) instead of the CDN edge address. If you put the site behind a CDN after activating the plugin, deactivate and re-activate it once from the admin panel.
 
 = Can a visitor get locked out of wp-admin? =
 
@@ -140,7 +140,7 @@ Statistics are automatically deleted after the retention period you configure (d
 
 == Changelog ==
 = 1.0.7 =
-* Fix: behind Cloudflare/Deflect, the CDN edge IP was treated as the visitor IP — one bot could get an edge IP banned and take the site down for everyone using it. The real client IP is now taken from CF-Connecting-IP (Cloudflare) or the rightmost X-Forwarded-For entry (Deflect), based on the CDN detected at activation; client-supplied headers are never trusted on their own
+* Fix: behind Cloudflare/Deflect, the CDN edge IP was treated as the visitor IP — one bot could get an edge IP banned and take the site down for everyone using it. The real client IP is now taken from CF-Connecting-IP (Cloudflare) or X-True-IP (Deflect), based on the CDN detected at activation; client-supplied headers are never trusted on their own
 * Fix: a banned IP could not log in — the login page opened, but the Altcha widget's challenge request was blocked ("Verification failed"). The challenge endpoint is now reachable for banned IPs (rate-limited to 20/min)
 * Change: IP bans are now the last resort. Honeypot hits mark the IP as a suspect and require a click CAPTCHA for 24h instead of a 24h ban; burst detections challenge browser clients and return 429 to non-browser clients; high-risk, AI-bot and GeoIP blocks apply to the request only. An IP is banned only after repeatedly failing to solve the challenge (more than 30 challenge redirects per minute)
 * Change: no IP ban when the request looks proxied but no trusted CDN is configured (the visible IP may be shared)
