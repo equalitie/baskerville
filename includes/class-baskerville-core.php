@@ -23,6 +23,60 @@ class Baskerville_Core {
         $this->init_hooks();
     }
 
+    /**
+     * Real client IP for the current request.
+     *
+     * Behind a CDN, REMOTE_ADDR is the CDN edge node — shared by many visitors — so
+     * banning/rate-limiting by it takes the whole site down for everyone on that edge.
+     * The CDN in front is detected once on activation by an admin request
+     * (Baskerville_Installer::maybe_autodetect_cdn()) and stored as the trust_* flags;
+     * per-request header presence is never trusted on its own (a client could fake it).
+     *
+     * - Cloudflare: CF-Connecting-IP (set/overwritten by Cloudflare, not client-controlled).
+     * - Deflect: X-True-IP only (set by the Deflect edge to the client address, per the
+     *   Deflect team). X-Forwarded-For from Deflect is NOT reliable — never use it.
+     *   No X-True-IP → the request likely reached the origin directly → REMOTE_ADDR.
+     * - Otherwise (or if the header is missing/invalid): REMOTE_ADDR.
+     */
+    public static function get_client_ip(): string {
+        static $cached = null;
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        $remote = isset($_SERVER['REMOTE_ADDR']) ? trim(sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR']))) : '';
+        $ip     = $remote;
+
+        $has_cf   = !empty($_SERVER['HTTP_CF_CONNECTING_IP']);
+        $has_true = !empty($_SERVER['HTTP_X_TRUE_IP']);
+
+        // Only touch options when a proxy header is present — keeps the hot path cheap.
+        if ($has_cf || $has_true) {
+            $options = get_option('baskerville_settings', array());
+
+            if ($has_cf && !empty($options['trust_cf_ipcountry'])) {
+                $cf = trim(sanitize_text_field(wp_unslash($_SERVER['HTTP_CF_CONNECTING_IP'])));
+                if (filter_var($cf, FILTER_VALIDATE_IP)) {
+                    $ip = $cf;
+                }
+            } elseif ($has_true && !empty($options['trust_deflect_country'])) {
+                $true_ip = trim(sanitize_text_field(wp_unslash($_SERVER['HTTP_X_TRUE_IP'])));
+                if (filter_var($true_ip, FILTER_VALIDATE_IP)) {
+                    $ip = $true_ip;
+                }
+            }
+        }
+
+        // Normalize IPv4-mapped IPv6 (::ffff:x.x.x.x) to plain IPv4 so every
+        // per-IP cache key (ban, suspect, pass, counters) agrees across classes.
+        if (preg_match('/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i', $ip, $m)) {
+            $ip = $m[1];
+        }
+
+        $cached = $ip;
+        return $cached;
+    }
+
     private function init_hooks() {
         add_action('wp_enqueue_scripts', array($this, 'enqueue_scripts'));
         add_action('admin_enqueue_scripts', array($this, 'enqueue_admin_scripts'));
@@ -94,7 +148,7 @@ class Baskerville_Core {
     public function make_cookie_value(): string {
         $token = bin2hex(random_bytes(16));
         $ts    = time();
-        $ipk   = $this->ip_key(sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? '')));
+        $ipk   = $this->ip_key(Baskerville_Core::get_client_ip());
         // Replace dots with dashes in IP key to avoid breaking cookie parsing
         $ipk_safe = str_replace('.', '-', $ipk);
         $ipk_safe = str_replace(':', '-', $ipk_safe); // also handle IPv6 colons
@@ -113,7 +167,7 @@ class Baskerville_Core {
         if (count($parts) === 4) {
             [$token, $ts, $ipk, $sig] = $parts;
             if (!ctype_xdigit($token) || !ctype_digit($ts)) return null;
-            $cur_ipk = $this->ip_key(sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? '')));
+            $cur_ipk = $this->ip_key(Baskerville_Core::get_client_ip());
             // signature from CURRENT ip_key
             if (!hash_equals($this->sign_cookie($token, (int)$ts, $cur_ipk), $sig)) return null;
             if ((int)$ts < time() - 60*60*24*90) return null;
@@ -189,7 +243,7 @@ class Baskerville_Core {
             if (!ctype_xdigit($token) || !ctype_digit($ts)) {
                 return false;
             }
-            $cur_ipk = $this->ip_key(sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? '')));
+            $cur_ipk = $this->ip_key(Baskerville_Core::get_client_ip());
             $calc = $this->sign_cookie($token, (int)$ts, $cur_ipk);
             if (!hash_equals($calc, $sig)) {
                 return false;
@@ -231,7 +285,7 @@ class Baskerville_Core {
         if (!$ts || !$ttl || (time() - $ts) > $ttl) return null;
 
         // Binding to ip_key and UA-hash
-        $ipk_now = $this->ip_key(sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? '')));
+        $ipk_now = $this->ip_key(Baskerville_Core::get_client_ip());
         $ua_hash = sha1(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'] ?? '')));
         if (($data['ipk'] ?? '') !== $ipk_now) return null;
         if (($data['ua']  ?? '') !== substr($ua_hash, 0, 16)) return null;
@@ -725,7 +779,7 @@ class Baskerville_Core {
      * @return array
      */
     public function test_geoip_sources($ip) {
-        $current_ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+        $current_ip = Baskerville_Core::get_client_ip();
         $is_current_ip = ($ip === $current_ip);
 
         $results = array(
