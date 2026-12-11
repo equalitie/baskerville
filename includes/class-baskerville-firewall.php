@@ -244,6 +244,7 @@ class Baskerville_Firewall
 		$proxied = !empty($_SERVER['HTTP_X_FORWARDED_FOR'])
 			|| !empty($_SERVER['HTTP_X_REAL_IP'])
 			|| !empty($_SERVER['HTTP_CF_CONNECTING_IP'])
+			|| !empty($_SERVER['HTTP_X_TRUE_IP'])
 			|| !empty($_SERVER['HTTP_X_DEFLECT_COUNTRY_CODE']);
 		if (!$proxied) {
 			return false;
