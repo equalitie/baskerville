@@ -190,7 +190,7 @@ class Baskerville_Turnstile {
 		// Fallback: check server-side file cache by IP
 		// This handles the case where CDN strips baskerville_pass cookie
 		if ($this->core) {
-			$ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+			$ip = Baskerville_Core::get_client_ip();
 			if (!empty($ip)) {
 				$cached_ts = $this->core->fc_get("turnstile_pass:{$ip}");
 				if ($cached_ts) {
@@ -303,7 +303,7 @@ class Baskerville_Turnstile {
 		// CDN/edge (Deflect) may strip cookies on GET requests before
 		// forwarding to origin, so the cookie alone is unreliable.
 		if ($this->core) {
-			$ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+			$ip = Baskerville_Core::get_client_ip();
 			if (!empty($ip)) {
 				$this->core->fc_set("turnstile_pass:{$ip}", $timestamp, 86400);
 			}
@@ -346,7 +346,7 @@ class Baskerville_Turnstile {
 			header('X-Bsk-CodeVer: v3-server-pass');
 
 			// Check server-side pass cache
-			$ip = sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? ''));
+			$ip = Baskerville_Core::get_client_ip();
 			$server_pass = ($this->core && !empty($ip)) ? $this->core->fc_get("turnstile_pass:{$ip}") : null;
 			header('X-Bsk-ServerPass: ' . ($server_pass ? '1' : '0'));
 
@@ -590,7 +590,7 @@ class Baskerville_Turnstile {
 	private function log_challenge_event($result, $reason) {
 		global $wpdb;
 
-		$ip = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : '';
+		$ip = Baskerville_Core::get_client_ip();
 		$baskerville_id = isset($_COOKIE['baskerville_id']) ? sanitize_text_field(wp_unslash($_COOKIE['baskerville_id'])) : '';
 		$user_agent = isset($_SERVER['HTTP_USER_AGENT']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])) : '';
 
@@ -674,7 +674,7 @@ class Baskerville_Turnstile {
 			'body' => array(
 				'secret' => $this->secret_key,
 				'response' => $token,
-				'remoteip' => isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : '',
+				'remoteip' => Baskerville_Core::get_client_ip(),
 			),
 			'timeout' => 10,
 		));
