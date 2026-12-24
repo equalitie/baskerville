@@ -1,6 +1,6 @@
 <?php
 
-if (!defined('ABSPATH')) {
+if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
@@ -11,7 +11,7 @@ if (!defined('ABSPATH')) {
 class Baskerville_MaxMind_Installer {
 
 	private $vendor_dir;
-	private $zip_url = 'https://github.com/maxmind/GeoIP2-php/archive/refs/tags/v2.13.0.zip';
+	private $zip_url           = 'https://github.com/maxmind/GeoIP2-php/archive/refs/tags/v2.13.0.zip';
 	private $composer_data_url = 'https://github.com/maxmind/MaxMind-DB-Reader-php/archive/refs/tags/v1.11.1.zip';
 
 	public function __construct() {
@@ -22,8 +22,8 @@ class Baskerville_MaxMind_Installer {
 	 * Check if MaxMind library is installed
 	 */
 	public function is_installed() {
-		return file_exists($this->vendor_dir . 'autoload.php') &&
-			   class_exists('GeoIp2\Database\Reader');
+		return file_exists( $this->vendor_dir . 'autoload.php' ) &&
+				class_exists( 'GeoIp2\Database\Reader' );
 	}
 
 	/**
@@ -34,27 +34,27 @@ class Baskerville_MaxMind_Installer {
 		$errors = array();
 
 		// Load WordPress filesystem API for unzip_file()
-		if (!function_exists('unzip_file')) {
+		if ( ! function_exists( 'unzip_file' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/file.php';
 		}
 
 		// Check if we can write to plugin directory
-		if (!wp_is_writable(BASKERVILLE_PLUGIN_PATH)) {
+		if ( ! wp_is_writable( BASKERVILLE_PLUGIN_PATH ) ) {
 			return array(
 				'success' => false,
 				/* translators: %s: plugin directory path */
-				'message' => sprintf( esc_html__('Plugin directory is not writable. Path: %1$s. Please check file permissions.', 'baskerville-ai-security'), BASKERVILLE_PLUGIN_PATH ),
-				'errors' => array( sprintf( esc_html__('Directory not writable: ', 'baskerville-ai-security'), BASKERVILLE_PLUGIN_PATH ) )
+				'message' => sprintf( esc_html__( 'Plugin directory is not writable. Path: %1$s. Please check file permissions.', 'baskerville-ai-security' ), BASKERVILLE_PLUGIN_PATH ),
+				'errors'  => array( sprintf( esc_html__( 'Directory not writable: ', 'baskerville-ai-security' ), BASKERVILLE_PLUGIN_PATH ) )
 			);
 		}
 
 		// Create vendor directory if it doesn't exist
-		if (!is_dir($this->vendor_dir)) {
-			if (!wp_mkdir_p($this->vendor_dir)) {
+		if ( ! is_dir( $this->vendor_dir ) ) {
+			if ( ! wp_mkdir_p( $this->vendor_dir ) ) {
 				return array(
 					'success' => false,
 					'message' => esc_html__( 'Failed to create vendor directory at:', 'baskerville-ai-security' ) . ' ' . $this->vendor_dir,
-					'errors' => array( esc_html__( 'mkdir failed', 'baskerville-ai-security' ) )
+					'errors'  => array( esc_html__( 'mkdir failed', 'baskerville-ai-security' ) )
 				);
 			}
 		}
@@ -62,14 +62,14 @@ class Baskerville_MaxMind_Installer {
 		try {
 			// Step 1: Download and install MaxMind-DB-Reader (dependency)
 			$result = $this->download_and_extract_db_reader();
-			if (!$result['success']) {
+			if ( ! $result['success'] ) {
 				$result['errors'][] = esc_html__( 'Step 1 failed: DB-Reader', 'baskerville-ai-security' );
 				return $result;
 			}
 
 			// Step 2: Download and install GeoIP2
 			$result = $this->download_and_extract_geoip2();
-			if (!$result['success']) {
+			if ( ! $result['success'] ) {
 				$result['errors'][] = esc_html__( 'Step 2 failed: GeoIP2', 'baskerville-ai-security' );
 				return $result;
 			}
@@ -82,12 +82,12 @@ class Baskerville_MaxMind_Installer {
 				'message' => esc_html__( 'MaxMind GeoIP2 library installed successfully!', 'baskerville-ai-security' )
 			);
 
-		} catch (Exception $e) {
+		} catch ( Exception $e ) {
 			return array(
 				'success' => false,
 				'message' => esc_html__( 'Installation exception:', 'baskerville-ai-security' ) . ' ' . $e->getMessage(),
-				'errors' => array($e->getMessage()),
-				'trace' => $e->getTraceAsString()
+				'errors'  => array( $e->getMessage() ),
+				'trace'   => $e->getTraceAsString()
 			);
 		}
 	}
@@ -99,16 +99,16 @@ class Baskerville_MaxMind_Installer {
 		$zip_file = $this->vendor_dir . 'maxmind-db-reader.zip';
 
 		// Download
-		$response = wp_remote_get($this->composer_data_url, array('timeout' => 60));
-		if (is_wp_error($response)) {
+		$response = wp_remote_get( $this->composer_data_url, array( 'timeout' => 60 ) );
+		if ( is_wp_error( $response ) ) {
 			return array(
 				'success' => false,
 				'message' => esc_html__( 'Failed to download MaxMind-DB-Reader:', 'baskerville-ai-security' ) . ' ' . $response->get_error_message()
 			);
 		}
 
-		$body = wp_remote_retrieve_body($response);
-		if (empty($body)) {
+		$body = wp_remote_retrieve_body( $response );
+		if ( empty( $body ) ) {
 			return array(
 				'success' => false,
 				'message' => esc_html__( 'Downloaded MaxMind-DB-Reader file is empty.', 'baskerville-ai-security' )
@@ -116,12 +116,12 @@ class Baskerville_MaxMind_Installer {
 		}
 
 		// Save zip
-		file_put_contents($zip_file, $body);
+		file_put_contents( $zip_file, $body );
 
 		// Extract
-		$extract_to = $this->vendor_dir . 'maxmind-db-temp/';
-		$extract_result = $this->extract_zip($zip_file, $extract_to);
-		if (!$extract_result['success']) {
+		$extract_to     = $this->vendor_dir . 'maxmind-db-temp/';
+		$extract_result = $this->extract_zip( $zip_file, $extract_to );
+		if ( ! $extract_result['success'] ) {
 			return $extract_result;
 		}
 
@@ -129,15 +129,15 @@ class Baskerville_MaxMind_Installer {
 		$source_dir = $extract_to . 'MaxMind-DB-Reader-php-1.11.1/src/MaxMind/';
 		$target_dir = $this->vendor_dir . 'maxmind/';
 
-		if (is_dir($source_dir)) {
-			$this->recursive_copy($source_dir, $target_dir);
+		if ( is_dir( $source_dir ) ) {
+			$this->recursive_copy( $source_dir, $target_dir );
 		}
 
 		// Cleanup
-		wp_delete_file($zip_file);
-		$this->recursive_delete($extract_to);
+		wp_delete_file( $zip_file );
+		$this->recursive_delete( $extract_to );
 
-		return array('success' => true);
+		return array( 'success' => true );
 	}
 
 	/**
@@ -147,16 +147,16 @@ class Baskerville_MaxMind_Installer {
 		$zip_file = $this->vendor_dir . 'geoip2.zip';
 
 		// Download
-		$response = wp_remote_get($this->zip_url, array('timeout' => 60));
-		if (is_wp_error($response)) {
+		$response = wp_remote_get( $this->zip_url, array( 'timeout' => 60 ) );
+		if ( is_wp_error( $response ) ) {
 			return array(
 				'success' => false,
-				'message' => esc_html__('Failed to download GeoIP2:', 'baskerville-ai-security' ) . ' ' . $response->get_error_message()
+				'message' => esc_html__( 'Failed to download GeoIP2:', 'baskerville-ai-security' ) . ' ' . $response->get_error_message()
 			);
 		}
 
-		$body = wp_remote_retrieve_body($response);
-		if (empty($body)) {
+		$body = wp_remote_retrieve_body( $response );
+		if ( empty( $body ) ) {
 			return array(
 				'success' => false,
 				'message' => esc_html__( 'Downloaded GeoIP2 file is empty.', 'baskerville-ai-security' )
@@ -164,12 +164,12 @@ class Baskerville_MaxMind_Installer {
 		}
 
 		// Save zip
-		file_put_contents($zip_file, $body);
+		file_put_contents( $zip_file, $body );
 
 		// Extract
-		$extract_to = $this->vendor_dir . 'geoip2-temp/';
-		$extract_result = $this->extract_zip($zip_file, $extract_to);
-		if (!$extract_result['success']) {
+		$extract_to     = $this->vendor_dir . 'geoip2-temp/';
+		$extract_result = $this->extract_zip( $zip_file, $extract_to );
+		if ( ! $extract_result['success'] ) {
 			return $extract_result;
 		}
 
@@ -177,36 +177,36 @@ class Baskerville_MaxMind_Installer {
 		$source_dir = $extract_to . 'GeoIP2-php-2.13.0/src/';
 		$target_dir = $this->vendor_dir . 'geoip2/';
 
-		if (is_dir($source_dir)) {
-			$this->recursive_copy($source_dir, $target_dir);
+		if ( is_dir( $source_dir ) ) {
+			$this->recursive_copy( $source_dir, $target_dir );
 		}
 
 		// Cleanup
-		wp_delete_file($zip_file);
-		$this->recursive_delete($extract_to);
+		wp_delete_file( $zip_file );
+		$this->recursive_delete( $extract_to );
 
-		return array('success' => true);
+		return array( 'success' => true );
 	}
 
 	/**
 	 * Extract zip file using WordPress unzip_file() API
 	 */
-	private function extract_zip($zip_file, $extract_to) {
-		if (!is_dir($extract_to)) {
-			wp_mkdir_p($extract_to);
+	private function extract_zip( $zip_file, $extract_to ) {
+		if ( ! is_dir( $extract_to ) ) {
+			wp_mkdir_p( $extract_to );
 		}
 
 		WP_Filesystem();
-		$result = unzip_file($zip_file, $extract_to);
+		$result = unzip_file( $zip_file, $extract_to );
 
-		if (is_wp_error($result)) {
+		if ( is_wp_error( $result ) ) {
 			return array(
 				'success' => false,
-				'message' => esc_html__('Zip extraction failed: ', 'baskerville-ai-security') . $result->get_error_message()
+				'message' => esc_html__( 'Zip extraction failed: ', 'baskerville-ai-security' ) . $result->get_error_message()
 			);
 		}
 
-		return array('success' => true);
+		return array( 'success' => true );
 	}
 
 	/**
@@ -234,43 +234,43 @@ class Baskerville_MaxMind_Installer {
 			. "    }\n"
 			. "});\n";
 
-		file_put_contents($this->vendor_dir . 'autoload.php', $autoload_content);
+		file_put_contents( $this->vendor_dir . 'autoload.php', $autoload_content );
 	}
 
 	/**
 	 * Recursive copy directory
 	 */
-	private function recursive_copy($src, $dst) {
-		if (!is_dir($dst)) {
-			wp_mkdir_p($dst);
+	private function recursive_copy( $src, $dst ) {
+		if ( ! is_dir( $dst ) ) {
+			wp_mkdir_p( $dst );
 		}
 
-		$dir = opendir($src);
-		while (($file = readdir($dir)) !== false) {
-			if ($file != '.' && $file != '..') {
-				if (is_dir($src . '/' . $file)) {
-					$this->recursive_copy($src . '/' . $file, $dst . '/' . $file);
+		$dir = opendir( $src );
+		while ( ( $file = readdir( $dir ) ) !== false ) {
+			if ( $file != '.' && $file != '..' ) {
+				if ( is_dir( $src . '/' . $file ) ) {
+					$this->recursive_copy( $src . '/' . $file, $dst . '/' . $file );
 				} else {
-					copy($src . '/' . $file, $dst . '/' . $file);
+					copy( $src . '/' . $file, $dst . '/' . $file );
 				}
 			}
 		}
-		closedir($dir);
+		closedir( $dir );
 	}
 
 	/**
 	 * Recursive delete directory
 	 */
-	private function recursive_delete($dir) {
-		if (!is_dir($dir)) {
+	private function recursive_delete( $dir ) {
+		if ( ! is_dir( $dir ) ) {
 			return;
 		}
 
 		global $wp_filesystem;
-		if (empty($wp_filesystem)) {
+		if ( empty( $wp_filesystem ) ) {
 			WP_Filesystem();
 		}
 
-		$wp_filesystem->rmdir($dir, true);
+		$wp_filesystem->rmdir( $dir, true );
 	}
 }

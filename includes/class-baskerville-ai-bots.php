@@ -18,7 +18,7 @@ class Baskerville_AI_Bots {
 	 */
 	private static function map(): array {
 		return [
-			'ai_training' => [
+			'ai_training'    => [
 				'OpenAI'       => [ 'GPTBot', 'ChatGPT-User', 'OAI-SearchBot' ],
 				'Anthropic'    => [ 'ClaudeBot', 'Claude-Web' ],
 				'Google AI'    => [ 'Google-Extended', 'GoogleOther' ],
@@ -40,20 +40,20 @@ class Baskerville_AI_Bots {
 				'DuckDuckGo' => [ 'DuckDuckBot' ],
 				'Baidu'      => [ 'Baiduspider' ],
 			],
-			'seo_tools' => [
+			'seo_tools'      => [
 				'Ahrefs'     => [ 'AhrefsBot' ],
 				'Semrush'    => [ 'SemrushBot' ],
 				'Majestic'   => [ 'MJ12bot' ],
 				'Moz'        => [ 'DotBot' ],
 				'DataForSEO' => [ 'DataForSeoBot' ],
 			],
-			'social' => [
+			'social'         => [
 				'Meta'      => [ 'facebookexternalhit', 'FacebookBot' ],
 				'Twitter/X' => [ 'Twitterbot' ],
 				'LinkedIn'  => [ 'LinkedInBot' ],
 				'Telegram'  => [ 'TelegramBot' ],
 			],
-			'security' => [
+			'security'       => [
 				'Shodan'  => [ 'Shodan' ],
 				'Censys'  => [ 'censys' ],
 				'masscan' => [ 'masscan' ],
@@ -74,7 +74,10 @@ class Baskerville_AI_Bots {
 			foreach ( $companies as $company => $patterns ) {
 				foreach ( $patterns as $pattern ) {
 					if ( stripos( $ua, $pattern ) !== false ) {
-						return [ 'category' => $category, 'company' => $company ];
+						return [
+							'category' => $category,
+							'company'  => $company
+						];
 					}
 				}
 			}
