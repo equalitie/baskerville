@@ -2,7 +2,7 @@
 Contributors: equalitie, burdianov, mazhurin
 Tags: security, captcha, spam protection, firewall, anti-bot
 Requires at least: 6.4
-Tested up to: 7.1
+Tested up to: 7.2
 Stable tag: 1.0.7
 Requires PHP: 7.4
 License: GPL v3

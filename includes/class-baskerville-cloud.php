@@ -17,16 +17,16 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 
 class Baskerville_Cloud {
 
-	const API_BASE          = 'https://api.baskerville.ai/v1';
-	const OPTION_LICENSE    = 'baskerville_cloud_license_key';
-	const OPTION_API_SECRET = 'baskerville_cloud_api_secret';       // shared secret for X-Baskerville-Key
-	const OPTION_PENDING    = 'baskerville_cloud_pending_job';      // {job_id, submitted_at, incident_id}
-	const OPTION_LAST_SPIKE = 'baskerville_cloud_last_spike';       // unix timestamp
-	const OPTION_ACTIVE_INC      = 'baskerville_cloud_active_incident';   // incident_id (int)
-	const OPTION_WATCHDOG_JOB    = 'baskerville_watchdog_pending';         // {job_id, submitted_at}
-	const OPTION_WATCHDOG_TEXT   = 'baskerville_watchdog_summary';         // plain text (Status\nSentences)
-	const OPTION_WATCHDOG_TIME   = 'baskerville_watchdog_generated_at';    // unix timestamp
-	const OPTION_WATCHDOG_DATE   = 'baskerville_watchdog_last_day';        // Y-m-d of yesterday the last watchdog covered
+	const API_BASE             = 'https://api.baskerville.ai/v1';
+	const OPTION_LICENSE       = 'baskerville_cloud_license_key';
+	const OPTION_API_SECRET    = 'baskerville_cloud_api_secret';       // shared secret for X-Baskerville-Key
+	const OPTION_PENDING       = 'baskerville_cloud_pending_job';      // {job_id, submitted_at, incident_id}
+	const OPTION_LAST_SPIKE    = 'baskerville_cloud_last_spike';       // unix timestamp
+	const OPTION_ACTIVE_INC    = 'baskerville_cloud_active_incident';   // incident_id (int)
+	const OPTION_WATCHDOG_JOB  = 'baskerville_watchdog_pending';         // {job_id, submitted_at}
+	const OPTION_WATCHDOG_TEXT = 'baskerville_watchdog_summary';         // plain text (Status\nSentences)
+	const OPTION_WATCHDOG_TIME = 'baskerville_watchdog_generated_at';    // unix timestamp
+	const OPTION_WATCHDOG_DATE = 'baskerville_watchdog_last_day';        // Y-m-d of yesterday the last watchdog covered
 
 	// Spike thresholds
 	const TRAFFIC_SPIKE_FACTOR   = 3.0;  // current snapshot vs baseline average
@@ -74,15 +74,17 @@ class Baskerville_Cloud {
 			// Ensure one watchdog per day: if yesterday's report hasn't been generated
 			// yet and no job is pending, submit now. Handles the case where daily
 			// rollup exits early (idempotent check) without calling submit_watchdog().
-			$pending_job   = get_option( self::OPTION_WATCHDOG_JOB );
-			$yesterday     = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
-			$last_day      = get_option( self::OPTION_WATCHDOG_DATE, '' );
-			wpsec_log( sprintf(
-				'Baskerville Cloud: watchdog check — pending=%s last_day=%s yesterday=%s',
-				$pending_job ? ( $pending_job['job_id'] ?? 'set' ) : 'none',
-				$last_day ?: 'none',
-				$yesterday
-			) );
+			$pending_job = get_option( self::OPTION_WATCHDOG_JOB );
+			$yesterday   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
+			$last_day    = get_option( self::OPTION_WATCHDOG_DATE, '' );
+			wpsec_log(
+				sprintf(
+					'Baskerville Cloud: watchdog check — pending=%s last_day=%s yesterday=%s',
+					$pending_job ? ( $pending_job['job_id'] ?? 'set' ) : 'none',
+					$last_day ?: 'none',
+					$yesterday
+				)
+			);
 			if ( empty( $pending_job ) && $last_day !== $yesterday ) {
 				wpsec_log( 'Baskerville Cloud: watchdog daily trigger for ' . $yesterday );
 				// Ensure daily rollup exists before submitting watchdog.
@@ -136,11 +138,14 @@ class Baskerville_Cloud {
 		$job_id  = $this->submit_analysis( $payload );
 
 		if ( $job_id ) {
-			update_option( self::OPTION_PENDING, [
-				'job_id'       => $job_id,
-				'submitted_at' => time(),
-				'incident_id'  => $incident_id,
-			] );
+			update_option(
+				self::OPTION_PENDING,
+				[
+					'job_id'       => $job_id,
+					'submitted_at' => time(),
+					'incident_id'  => $incident_id,
+				]
+			);
 			update_option( self::OPTION_LAST_SPIKE, time() );
 			update_option( self::OPTION_ACTIVE_INC, $incident_id );
 			wpsec_log( "Baskerville Cloud: job={$job_id}, incident={$incident_id}" );
@@ -170,27 +175,33 @@ class Baskerville_Cloud {
 		$ts_end       = gmdate( 'Y-m-d H:i:s', $window_end );
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is a hardcoded literal via esc_sql( $wpdb->prefix . '...' ), never user input; values still use $wpdb->prepare() placeholders
-		$exists = $wpdb->get_var( $wpdb->prepare(
-			"SELECT 1 FROM {$snap_table} WHERE snapshot_at = %s LIMIT 1",
-			$snap_at
-		) );
+		$exists = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT 1 FROM {$snap_table} WHERE snapshot_at = %s LIMIT 1",
+				$snap_at
+			)
+		);
 		if ( $exists ) {
 			return;
 		}
 
 		// Cheap early exit: if no rows exist for this window, skip the 6 aggregate
 		// queries below. On idle or low-traffic sites this fires every cron tick.
-		$has_traffic = $wpdb->get_var( $wpdb->prepare(
-			"SELECT 1 FROM {$table} WHERE timestamp_utc >= %s AND timestamp_utc < %s LIMIT 1",
-			$ts_start, $ts_end
-		) );
+		$has_traffic = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT 1 FROM {$table} WHERE timestamp_utc >= %s AND timestamp_utc < %s LIMIT 1",
+				$ts_start,
+				$ts_end
+			)
+		);
 		if ( ! $has_traffic ) {
 			return;
 		}
 
 		// Core counts.
-		$counts = $wpdb->get_row( $wpdb->prepare(
-			"SELECT
+		$counts = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT
 				COUNT(*)  AS traffic_count,
 				SUM(CASE WHEN event_type = 'block' THEN 1 ELSE 0 END) AS block_count,
 				SUM(CASE WHEN classification IN ('bot','bad_bot') AND event_type != 'block' THEN 1 ELSE 0 END) AS challenge_count,
@@ -199,14 +210,18 @@ class Baskerville_Cloud {
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND timestamp_utc < %s
 			   AND event_type IN ('page','fp','block')",
-			$ts_start, $ts_end
-		), ARRAY_A );
+				$ts_start,
+				$ts_end
+			),
+			ARRAY_A
+		);
 
 		$traffic = (int) ( $counts['traffic_count'] ?? 0 );
 
 		// Unique sessions + immature ratio (1-request sessions).
-		$session_stats = $wpdb->get_row( $wpdb->prepare(
-			"SELECT
+		$session_stats = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT
 				COUNT(DISTINCT session_key) AS total_sessions,
 				SUM(CASE WHEN cnt = 1 THEN 1 ELSE 0 END) AS immature_sessions
 			 FROM (
@@ -216,64 +231,87 @@ class Baskerville_Cloud {
 				  AND event_type IN ('page','fp','block')
 				GROUP BY session_key
 			 ) sub",
-			$ts_start, $ts_end
-		), ARRAY_A );
+				$ts_start,
+				$ts_end
+			),
+			ARRAY_A
+		);
 
 		$unique_sessions = (int) ( $session_stats['total_sessions'] ?? 0 );
 		$immature        = (int) ( $session_stats['immature_sessions'] ?? 0 );
 		$immature_ratio  = $unique_sessions > 0 ? round( $immature / $unique_sessions, 4 ) : 0.0;
 
 		// Country histogram.
-		$countries = $wpdb->get_results( $wpdb->prepare(
-			"SELECT COALESCE(NULLIF(country_code,''),'XX') AS k, COUNT(*) AS v
+		$countries = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT COALESCE(NULLIF(country_code,''),'XX') AS k, COUNT(*) AS v
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND timestamp_utc < %s
 			   AND event_type IN ('page','fp','block')
 			 GROUP BY k ORDER BY v DESC LIMIT 20",
-			$ts_start, $ts_end
-		), ARRAY_A );
+				$ts_start,
+				$ts_end
+			),
+			ARRAY_A
+		);
 
 		// Fingerprint histogram (top_factor).
-		$fingerprints = $wpdb->get_results( $wpdb->prepare(
-			"SELECT top_factor AS k, COUNT(*) AS v
+		$fingerprints = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT top_factor AS k, COUNT(*) AS v
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND timestamp_utc < %s
 			   AND had_fp = 1 AND top_factor IS NOT NULL AND top_factor != ''
 			 GROUP BY k ORDER BY v DESC LIMIT 20",
-			$ts_start, $ts_end
-		), ARRAY_A );
+				$ts_start,
+				$ts_end
+			),
+			ARRAY_A
+		);
 
 		// UA histogram — top 100 for bot detection, store top 20 in ua_json.
-		$ua_rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT user_agent AS k, COUNT(*) AS v
+		$ua_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT user_agent AS k, COUNT(*) AS v
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND timestamp_utc < %s
 			   AND event_type IN ('page','fp','block')
 			   AND user_agent IS NOT NULL AND user_agent != ''
 			 GROUP BY k ORDER BY v DESC LIMIT 100",
-			$ts_start, $ts_end
-		), ARRAY_A );
+				$ts_start,
+				$ts_end
+			),
+			ARRAY_A
+		);
 
 		// ASN histogram.
-		$asns = $wpdb->get_results( $wpdb->prepare(
-			"SELECT asn AS k, COUNT(*) AS v
+		$asns = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT asn AS k, COUNT(*) AS v
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND timestamp_utc < %s
 			   AND event_type IN ('page','fp','block')
 			   AND asn IS NOT NULL AND asn != ''
 			 GROUP BY k ORDER BY v DESC LIMIT 20",
-			$ts_start, $ts_end
-		), ARRAY_A );
+				$ts_start,
+				$ts_end
+			),
+			ARRAY_A
+		);
 
 		// Classification breakdown: human / bot / bad_bot / borderline.
-		$classifications = $wpdb->get_results( $wpdb->prepare(
-			"SELECT COALESCE(NULLIF(classification,''),'unknown') AS k, COUNT(*) AS v
+		$classifications = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT COALESCE(NULLIF(classification,''),'unknown') AS k, COUNT(*) AS v
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND timestamp_utc < %s
 			   AND event_type IN ('page','fp','block')
 			 GROUP BY k",
-			$ts_start, $ts_end
-		), ARRAY_A );
+				$ts_start,
+				$ts_end
+			),
+			ARRAY_A
+		);
 
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
@@ -294,23 +332,27 @@ class Baskerville_Cloud {
 		$uas = array_slice( $ua_rows, 0, 20 );
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery
-		$wpdb->insert( $snap_table, [
-			'snapshot_at'          => $snap_at,
-			'traffic_count'        => $traffic,
-			'block_count'          => (int) ( $counts['block_count'] ?? 0 ),
-			'challenge_count'      => (int) ( $counts['challenge_count'] ?? 0 ),
-			'unique_ips'           => (int) ( $counts['unique_ips'] ?? 0 ),
-			'unique_sessions'      => $unique_sessions,
-			'immature_ratio'       => $immature_ratio,
-			'no_cookie_pct'        => (float) ( $counts['no_cookie_pct'] ?? 0.0 ),
-			'countries_json'       => $to_json( $countries ),
-			'fingerprints_json'    => $to_json( $fingerprints ),
-			'ua_json'              => $to_json( $uas ),
-			'asn_json'             => $to_json( $asns ),
-			'classifications_json' => $to_json( $classifications ),
-			'known_bots_json'      => wp_json_encode( $known_bots ) ?: '{}',
-			'ai_traffic_json'      => wp_json_encode( $ai_traffic ) ?: '{}',
-		], [ '%s', '%d', '%d', '%d', '%d', '%d', '%f', '%f', '%s', '%s', '%s', '%s', '%s', '%s', '%s' ] );
+		$wpdb->insert(
+			$snap_table,
+			[
+				'snapshot_at'          => $snap_at,
+				'traffic_count'        => $traffic,
+				'block_count'          => (int) ( $counts['block_count'] ?? 0 ),
+				'challenge_count'      => (int) ( $counts['challenge_count'] ?? 0 ),
+				'unique_ips'           => (int) ( $counts['unique_ips'] ?? 0 ),
+				'unique_sessions'      => $unique_sessions,
+				'immature_ratio'       => $immature_ratio,
+				'no_cookie_pct'        => (float) ( $counts['no_cookie_pct'] ?? 0.0 ),
+				'countries_json'       => $to_json( $countries ),
+				'fingerprints_json'    => $to_json( $fingerprints ),
+				'ua_json'              => $to_json( $uas ),
+				'asn_json'             => $to_json( $asns ),
+				'classifications_json' => $to_json( $classifications ),
+				'known_bots_json'      => wp_json_encode( $known_bots ) ?: '{}',
+				'ai_traffic_json'      => wp_json_encode( $ai_traffic ) ?: '{}',
+			],
+			[ '%s', '%d', '%d', '%d', '%d', '%d', '%f', '%f', '%s', '%s', '%s', '%s', '%s', '%s', '%s' ]
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 	}
 
@@ -347,7 +389,7 @@ class Baskerville_Cloud {
 
 		$avg_traffic = array_sum( array_column( $baseline, 'traffic_count' ) ) / $n;
 
-		$baseline_dec = array_map(
+		$baseline_dec  = array_map(
 			function( $r ) { return (int) $r['block_count'] + (int) $r['challenge_count']; },
 			$baseline
 		);
@@ -355,10 +397,10 @@ class Baskerville_Cloud {
 
 		$current_decisions = (int) $current['block_count'] + (int) $current['challenge_count'];
 
-		$traffic_factor   = $avg_traffic   > 0 ? (float) $current['traffic_count'] / $avg_traffic   : 0.0;
-		$decisions_factor = $avg_decisions > 0 ? (float) $current_decisions        / $avg_decisions : 0.0;
+		$traffic_factor   = $avg_traffic > 0 ? (float) $current['traffic_count'] / $avg_traffic : 0.0;
+		$decisions_factor = $avg_decisions > 0 ? (float) $current_decisions / $avg_decisions : 0.0;
 
-		$t_spike = $traffic_factor   >= self::TRAFFIC_SPIKE_FACTOR;
+		$t_spike = $traffic_factor >= self::TRAFFIC_SPIKE_FACTOR;
 		$d_spike = $decisions_factor >= self::DECISIONS_SPIKE_FACTOR;
 
 		if ( ! $t_spike && ! $d_spike ) {
@@ -368,7 +410,10 @@ class Baskerville_Cloud {
 		$type   = ( $t_spike && $d_spike ) ? 'both' : ( $t_spike ? 'traffic' : 'decisions' );
 		$factor = round( max( $traffic_factor, $decisions_factor ), 1 );
 
-		return [ 'type' => $type, 'factor' => $factor ];
+		return [
+			'type'   => $type,
+			'factor' => $factor
+		];
 	}
 
 	// =========================================================================
@@ -389,7 +434,7 @@ class Baskerville_Cloud {
 			ARRAY_A
 		);
 
-		$current_snap  = ! empty( $snaps ) ? array_shift( $snaps ) : [];
+		$current_snap   = ! empty( $snaps ) ? array_shift( $snaps ) : [];
 		$baseline_snaps = $snaps;
 
 		$current_snapshot  = $this->decode_snapshot( $current_snap );
@@ -397,8 +442,9 @@ class Baskerville_Cloud {
 
 		// Timeline: 5-min buckets for last 30 min.
 		$cutoff   = gmdate( 'Y-m-d H:i:s', time() - 1800 );
-		$timeline = $wpdb->get_results( $wpdb->prepare(
-			"SELECT
+		$timeline = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT
 				DATE_FORMAT(FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(timestamp_utc)/300)*300), '%%Y-%%m-%%d %%H:%%i') AS bucket,
 				COUNT(*) AS requests,
 				SUM(CASE WHEN event_type = 'block' THEN 1 ELSE 0 END) AS blocks,
@@ -406,24 +452,30 @@ class Baskerville_Cloud {
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND event_type IN ('page','fp','block')
 			 GROUP BY bucket ORDER BY bucket ASC",
-			$cutoff
-		), ARRAY_A );
+				$cutoff
+			),
+			ARRAY_A
+		);
 
 		// Top URLs in attack window.
-		$top_urls = $wpdb->get_results( $wpdb->prepare(
-			"SELECT page_url AS url, COUNT(*) AS count
+		$top_urls = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT page_url AS url, COUNT(*) AS count
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND event_type IN ('page','fp','block')
 			 GROUP BY page_url ORDER BY count DESC LIMIT 10",
-			$cutoff
-		), ARRAY_A );
+				$cutoff
+			),
+			ARRAY_A
+		);
 
 		// IP overlap: attacking IPs also seen as bots in last 90 days.
 		$attack_start  = $cutoff;
 		$lookback_days = gmdate( 'Y-m-d H:i:s', time() - 90 * 86400 );
 
-		$overlap = $wpdb->get_row( $wpdb->prepare(
-			"SELECT
+		$overlap = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT
 				COUNT(DISTINCT s.ip) AS overlap_count,
 				(SELECT COUNT(DISTINCT ip) FROM {$table}
 				 WHERE timestamp_utc >= %s AND event_type IN ('page','fp','block')) AS attack_ips,
@@ -437,11 +489,13 @@ class Baskerville_Cloud {
 			 ) prev ON prev.ip = s.ip
 			 WHERE s.timestamp_utc >= %s
 			   AND s.event_type IN ('page','fp','block')",
-			$attack_start,  // attack_ips subquery
-			$attack_start,  // prev window end
-			$lookback_days, // prev window start
-			$attack_start   // main WHERE
-		), ARRAY_A );
+				$attack_start,  // attack_ips subquery
+				$attack_start,  // prev window end
+				$lookback_days, // prev window start
+				$attack_start   // main WHERE
+			),
+			ARRAY_A
+		);
 
 		$attack_ips    = (int) ( $overlap['attack_ips'] ?? 0 );
 		$overlap_count = (int) ( $overlap['overlap_count'] ?? 0 );
@@ -465,19 +519,28 @@ class Baskerville_Cloud {
 			'spike_factor'      => $spike['factor'],
 			'unique_ips'        => $current_snapshot['unique_ips'] ?? 0,
 			'no_cookie_pct'     => $current_snapshot['no_cookie_pct'] ?? 0.0,
-			'timeline'          => array_map( function( $r ) {
-				return [
-					'bucket'     => $r['bucket'],
-					'requests'   => (int) $r['requests'],
-					'blocks'     => (int) $r['blocks'],
-					'challenges' => (int) $r['challenges'],
-				];
-			}, $timeline ?: [] ),
+			'timeline'          => array_map(
+				function( $r ) {
+					return [
+						'bucket'     => $r['bucket'],
+						'requests'   => (int) $r['requests'],
+						'blocks'     => (int) $r['blocks'],
+						'challenges' => (int) $r['challenges'],
+					];
+				},
+				$timeline ?: []
+			),
 			'current_snapshot'  => $current_snapshot,
 			'baseline_snapshot' => $baseline_snapshot,
-			'top_urls'          => array_map( function( $r ) {
-				return [ 'url' => mb_substr( (string) $r['url'], 0, 200 ), 'count' => (int) $r['count'] ];
-			}, $top_urls ?: [] ),
+			'top_urls'          => array_map(
+				function( $r ) {
+					return [
+						'url'   => mb_substr( (string) $r['url'], 0, 200 ),
+						'count' => (int) $r['count']
+					];
+				},
+				$top_urls ?: []
+			),
 			'auto_blocked_ips'  => $auto_blocked,
 			'ip_overlap'        => $ip_overlap,
 		];
@@ -498,12 +561,12 @@ class Baskerville_Cloud {
 			'unique_sessions' => (int) $snap['unique_sessions'],
 			'immature_ratio'  => (float) $snap['immature_ratio'],
 			'no_cookie_pct'   => (float) $snap['no_cookie_pct'],
-			'countries'        => json_decode( $snap['countries_json'] ?? '{}', true ) ?: (object) [],
-			'fingerprints'     => json_decode( $snap['fingerprints_json'] ?? '{}', true ) ?: (object) [],
-			'user_agents'      => json_decode( $snap['ua_json'] ?? '{}', true ) ?: (object) [],
-			'asns'             => json_decode( $snap['asn_json'] ?? '{}', true ) ?: (object) [],
-			'classifications'  => json_decode( $snap['classifications_json'] ?? '{}', true ) ?: (object) [],
-			'known_bots'       => json_decode( $snap['known_bots_json'] ?? '{}', true ) ?: (object) [],
+			'countries'       => json_decode( $snap['countries_json'] ?? '{}', true ) ?: (object) [],
+			'fingerprints'    => json_decode( $snap['fingerprints_json'] ?? '{}', true ) ?: (object) [],
+			'user_agents'     => json_decode( $snap['ua_json'] ?? '{}', true ) ?: (object) [],
+			'asns'            => json_decode( $snap['asn_json'] ?? '{}', true ) ?: (object) [],
+			'classifications' => json_decode( $snap['classifications_json'] ?? '{}', true ) ?: (object) [],
+			'known_bots'      => json_decode( $snap['known_bots_json'] ?? '{}', true ) ?: (object) [],
 		];
 	}
 
@@ -598,28 +661,37 @@ class Baskerville_Cloud {
 		$table = esc_sql( $wpdb->prefix . 'baskerville_stats' );
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is a hardcoded literal via esc_sql( $wpdb->prefix . '...' ), never user input; values still use $wpdb->prepare() placeholders
-		$total = (int) $wpdb->get_var( $wpdb->prepare(
-			"SELECT COUNT(*) FROM {$table}
+		$total = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$table}
 			 WHERE timestamp_utc >= %s AND event_type IN ('page','fp','block')",
-			$cutoff
-		) );
+				$cutoff
+			)
+		);
 
 		if ( $total === 0 ) {
-			return [ 'count' => 0, 'pct_of_attack_traffic' => 0.0, 'action' => 'none' ];
+			return [
+				'count'                 => 0,
+				'pct_of_attack_traffic' => 0.0,
+				'action'                => 'none'
+			];
 		}
 
-		$top_ips = $wpdb->get_results( $wpdb->prepare(
-			"SELECT ip, COUNT(*) AS cnt
+		$top_ips = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT ip, COUNT(*) AS cnt
 			 FROM {$table}
 			 WHERE timestamp_utc >= %s AND event_type IN ('page','fp','block')
 			 GROUP BY ip
 			 ORDER BY cnt DESC
 			 LIMIT 50",
-			$cutoff
-		), ARRAY_A );
+				$cutoff
+			),
+			ARRAY_A
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
-		$cumulative = 0;
+		$cumulative     = 0;
 		$concentrated_n = 0;
 		foreach ( $top_ips as $row ) {
 			$cumulative += (int) $row['cnt'];
@@ -635,9 +707,9 @@ class Baskerville_Cloud {
 		// TODO: when action='blocked', apply IP blocks to firewall cache.
 
 		return [
-			'count'                => $concentrated_n,
+			'count'                 => $concentrated_n,
 			'pct_of_attack_traffic' => $pct,
-			'action'               => $action,
+			'action'                => $action,
 		];
 	}
 
@@ -650,12 +722,16 @@ class Baskerville_Cloud {
 		$table = $wpdb->prefix . 'baskerville_incidents';
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery
-		$wpdb->insert( $table, [
-			'started_at'   => current_time( 'mysql', true ),
-			'status'       => 'active',
-			'spike_type'   => $spike['type'],
-			'spike_factor' => $spike['factor'],
-		], [ '%s', '%s', '%s', '%f' ] );
+		$wpdb->insert(
+			$table,
+			[
+				'started_at'   => current_time( 'mysql', true ),
+				'status'       => 'active',
+				'spike_type'   => $spike['type'],
+				'spike_factor' => $spike['factor'],
+			],
+			[ '%s', '%s', '%s', '%f' ]
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 
 		return (int) $wpdb->insert_id;
@@ -703,11 +779,17 @@ class Baskerville_Cloud {
 		$table = $wpdb->prefix . 'baskerville_incidents';
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery
-		$wpdb->update( $table, [
-			'ended_at' => current_time( 'mysql', true ),
-			'status'   => 'closed',
-			'reasoning' => $reason,
-		], [ 'id' => $incident_id ], [ '%s', '%s', '%s' ], [ '%d' ] );
+		$wpdb->update(
+			$table,
+			[
+				'ended_at'  => current_time( 'mysql', true ),
+				'status'    => 'closed',
+				'reasoning' => $reason,
+			],
+			[ 'id' => $incident_id ],
+			[ '%s', '%s', '%s' ],
+			[ '%d' ]
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 	}
 
@@ -716,11 +798,17 @@ class Baskerville_Cloud {
 		$table = $wpdb->prefix . 'baskerville_incidents';
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery
-		$wpdb->update( $table, [
-			'actions_json'    => wp_json_encode( $body['actions'] ?? [] ),
-			'reasoning'       => sanitize_textarea_field( $body['reasoning'] ?? '' ),
-			'report_markdown' => wp_kses_post( $body['report_markdown'] ?? '' ),
-		], [ 'id' => $incident_id ], [ '%s', '%s', '%s' ], [ '%d' ] );
+		$wpdb->update(
+			$table,
+			[
+				'actions_json'    => wp_json_encode( $body['actions'] ?? [] ),
+				'reasoning'       => sanitize_textarea_field( $body['reasoning'] ?? '' ),
+				'report_markdown' => wp_kses_post( $body['report_markdown'] ?? '' ),
+			],
+			[ 'id' => $incident_id ],
+			[ '%s', '%s', '%s' ],
+			[ '%d' ]
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 	}
 
@@ -780,7 +868,10 @@ class Baskerville_Cloud {
 
 		$response = wp_remote_get(
 			self::API_BASE . '/report/' . $pending['job_id'],
-			[ 'timeout' => 10, 'headers' => $this->api_headers() ]
+			[
+				'timeout' => 10,
+				'headers' => $this->api_headers()
+			]
 		);
 
 		if ( is_wp_error( $response ) ) {
@@ -891,15 +982,19 @@ class Baskerville_Cloud {
 		$table = $wpdb->prefix . 'baskerville_reports';
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery
-		$wpdb->insert( $table, [
-			'incident_id'     => $incident_id ?: null,
-			'domain'          => wp_parse_url( get_site_url(), PHP_URL_HOST ),
-			'created_at'      => current_time( 'mysql', true ),
-			'actions_json'    => wp_json_encode( $body['actions'] ?? [] ),
-			'reasoning'       => sanitize_textarea_field( $body['reasoning'] ?? '' ),
-			'report_markdown' => wp_kses_post( $body['report_markdown'] ?? '' ),
-			'applied'         => 0,
-		], [ '%d', '%s', '%s', '%s', '%s', '%s', '%d' ] );
+		$wpdb->insert(
+			$table,
+			[
+				'incident_id'     => $incident_id ?: null,
+				'domain'          => wp_parse_url( get_site_url(), PHP_URL_HOST ),
+				'created_at'      => current_time( 'mysql', true ),
+				'actions_json'    => wp_json_encode( $body['actions'] ?? [] ),
+				'reasoning'       => sanitize_textarea_field( $body['reasoning'] ?? '' ),
+				'report_markdown' => wp_kses_post( $body['report_markdown'] ?? '' ),
+				'applied'         => 0,
+			],
+			[ '%d', '%s', '%s', '%s', '%s', '%s', '%d' ]
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery
 
 		wpsec_log( 'Baskerville Cloud: report saved, actions=' . count( $body['actions'] ?? [] ) );
@@ -1038,21 +1133,27 @@ class Baskerville_Cloud {
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names are hardcoded literals via esc_sql( $wpdb->prefix . '...' ), never user input; values still use $wpdb->prepare() placeholders
 
 		// Idempotent check.
-		$exists = $wpdb->get_var( $wpdb->prepare(
-			"SELECT 1 FROM {$daily_table} WHERE day = %s LIMIT 1",
-			$yesterday
-		) );
+		$exists = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT 1 FROM {$daily_table} WHERE day = %s LIMIT 1",
+				$yesterday
+			)
+		);
 		if ( $exists ) {
 			wpsec_log( "Baskerville Cloud: daily rollup — row already exists for {$yesterday}, skipping insert." );
 			return;
 		}
 
 		// Load all snapshots for yesterday.
-		$snaps = $wpdb->get_results( $wpdb->prepare(
-			"SELECT * FROM {$snap_table}
+		$snaps = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM {$snap_table}
 			 WHERE snapshot_at >= %s AND snapshot_at <= %s",
-			$day_start, $day_end
-		), ARRAY_A );
+				$day_start,
+				$day_end
+			),
+			ARRAY_A
+		);
 
 		if ( empty( $snaps ) ) {
 			wpsec_log( "Baskerville Cloud: daily rollup — no snapshots found for {$yesterday} ({$day_start} to {$day_end}), skipping." );
@@ -1073,7 +1174,7 @@ class Baskerville_Cloud {
 		$no_cookie_sum   = 0.0;
 
 		// Flat histogram sums.
-		$histo_map = [
+		$histo_map      = [
 			'countries'       => 'countries_json',
 			'fingerprints'    => 'fingerprints_json',
 			'user_agents'     => 'ua_json',
@@ -1109,38 +1210,48 @@ class Baskerville_Cloud {
 		}
 
 		// Sort histograms.
-		foreach ( $histo_sums as &$h ) { arsort( $h ); }
+		foreach ( $histo_sums as &$h ) {
+			arsort( $h ); }
 		unset( $h );
-		foreach ( $known_bots_sum as &$companies ) { arsort( $companies ); }
+		foreach ( $known_bots_sum as &$companies ) {
+			arsort( $companies ); }
 		unset( $companies );
 
 		// Incident stats for yesterday.
-		$inc_stats = $wpdb->get_row( $wpdb->prepare(
-			"SELECT COUNT(*) AS incident_count, MAX(spike_factor) AS peak_spike_factor
+		$inc_stats = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT COUNT(*) AS incident_count, MAX(spike_factor) AS peak_spike_factor
 			 FROM {$inc_table}
 			 WHERE started_at >= %s AND started_at <= %s",
-			$day_start, $day_end
-		), ARRAY_A );
+				$day_start,
+				$day_end
+			),
+			ARRAY_A
+		);
 
-		$wpdb->insert( $daily_table, [
-			'day'                  => $yesterday,
-			'traffic_total'        => $traffic_total,
-			'block_total'          => $block_total,
-			'challenge_total'      => $challenge_total,
-			'unique_ips_avg'       => (int) round( $unique_ips_sum / $n ),
-			'unique_sessions_avg'  => (int) round( $unique_sess_sum / $n ),
-			'immature_ratio_avg'   => round( $immature_sum / $n, 4 ),
-			'no_cookie_pct_avg'    => round( $no_cookie_sum / $n, 2 ),
-			'incident_count'       => (int) ( $inc_stats['incident_count'] ?? 0 ),
-			'peak_spike_factor'    => (float) ( $inc_stats['peak_spike_factor'] ?? 0.0 ),
-			'countries_json'       => wp_json_encode( $histo_sums['countries'] ) ?: '{}',
-			'fingerprints_json'    => wp_json_encode( $histo_sums['fingerprints'] ) ?: '{}',
-			'ua_json'              => wp_json_encode( array_slice( $histo_sums['user_agents'], 0, 20, true ) ) ?: '{}',
-			'asn_json'             => wp_json_encode( $histo_sums['asns'] ) ?: '{}',
-			'classifications_json' => wp_json_encode( $histo_sums['classifications'] ) ?: '{}',
-			'known_bots_json'      => wp_json_encode( $known_bots_sum ) ?: '{}',
-			'ai_traffic_json'      => wp_json_encode( $histo_sums['ai_traffic'] ) ?: '{}',
-		], [ '%s', '%d', '%d', '%d', '%d', '%d', '%f', '%f', '%d', '%f', '%s', '%s', '%s', '%s', '%s', '%s', '%s' ] );
+		$wpdb->insert(
+			$daily_table,
+			[
+				'day'                  => $yesterday,
+				'traffic_total'        => $traffic_total,
+				'block_total'          => $block_total,
+				'challenge_total'      => $challenge_total,
+				'unique_ips_avg'       => (int) round( $unique_ips_sum / $n ),
+				'unique_sessions_avg'  => (int) round( $unique_sess_sum / $n ),
+				'immature_ratio_avg'   => round( $immature_sum / $n, 4 ),
+				'no_cookie_pct_avg'    => round( $no_cookie_sum / $n, 2 ),
+				'incident_count'       => (int) ( $inc_stats['incident_count'] ?? 0 ),
+				'peak_spike_factor'    => (float) ( $inc_stats['peak_spike_factor'] ?? 0.0 ),
+				'countries_json'       => wp_json_encode( $histo_sums['countries'] ) ?: '{}',
+				'fingerprints_json'    => wp_json_encode( $histo_sums['fingerprints'] ) ?: '{}',
+				'ua_json'              => wp_json_encode( array_slice( $histo_sums['user_agents'], 0, 20, true ) ) ?: '{}',
+				'asn_json'             => wp_json_encode( $histo_sums['asns'] ) ?: '{}',
+				'classifications_json' => wp_json_encode( $histo_sums['classifications'] ) ?: '{}',
+				'known_bots_json'      => wp_json_encode( $known_bots_sum ) ?: '{}',
+				'ai_traffic_json'      => wp_json_encode( $histo_sums['ai_traffic'] ) ?: '{}',
+			],
+			[ '%s', '%d', '%d', '%d', '%d', '%d', '%f', '%f', '%d', '%f', '%s', '%s', '%s', '%s', '%s', '%s', '%s' ]
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 		wpsec_log( "Baskerville Cloud: daily rollup saved for {$yesterday} ({$n} snapshots)." );
@@ -1167,9 +1278,13 @@ class Baskerville_Cloud {
 		wpsec_log( "Baskerville Cloud: submit_watchdog({$for_day}) called." );
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names are hardcoded literals via esc_sql( $wpdb->prefix . '...' ), never user input; values still use $wpdb->prepare() placeholders
-		$today_row = $wpdb->get_row( $wpdb->prepare(
-			"SELECT * FROM {$daily_table} WHERE day = %s", $for_day
-		), ARRAY_A );
+		$today_row = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$daily_table} WHERE day = %s",
+				$for_day
+			),
+			ARRAY_A
+		);
 
 		if ( ! $today_row ) {
 			wpsec_log( "Baskerville Cloud: submit_watchdog — no daily row for {$for_day}, cannot submit." );
@@ -1177,21 +1292,31 @@ class Baskerville_Cloud {
 		}
 
 		$prev_day = gmdate( 'Y-m-d', strtotime( $for_day ) - 86400 );
-		$prev_row = $wpdb->get_row( $wpdb->prepare(
-			"SELECT * FROM {$daily_table} WHERE day = %s", $prev_day
-		), ARRAY_A );
+		$prev_row = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$daily_table} WHERE day = %s",
+				$prev_day
+			),
+			ARRAY_A
+		);
 
-		$week_rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT * FROM {$daily_table} WHERE day < %s ORDER BY day DESC LIMIT 7",
-			$for_day
-		), ARRAY_A );
+		$week_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM {$daily_table} WHERE day < %s ORDER BY day DESC LIMIT 7",
+				$for_day
+			),
+			ARRAY_A
+		);
 
-		$inc_rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT started_at, spike_type, spike_factor, reasoning
+		$inc_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT started_at, spike_type, spike_factor, reasoning
 			 FROM {$inc_table}
 			 WHERE DATE(started_at) = %s",
-			$for_day
-		), ARRAY_A );
+				$for_day
+			),
+			ARRAY_A
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 		$to_stats = function( ?array $row ): array {
@@ -1242,14 +1367,17 @@ class Baskerville_Cloud {
 			'today'           => $to_stats( $today_row ),
 			'yesterday'       => $to_stats( $prev_row ) ?: null,
 			'week_avg'        => $week_avg ?: null,
-			'incidents_today' => array_map( function( $r ) {
-				return [
-					'started_at'   => $r['started_at'],
-					'spike_type'   => $r['spike_type'],
-					'spike_factor' => (float) $r['spike_factor'],
-					'reasoning'    => $r['reasoning'],
-				];
-			}, $inc_rows ),
+			'incidents_today' => array_map(
+				function( $r ) {
+					return [
+						'started_at'   => $r['started_at'],
+						'spike_type'   => $r['spike_type'],
+						'spike_factor' => (float) $r['spike_factor'],
+						'reasoning'    => $r['reasoning'],
+					];
+				},
+				$inc_rows
+			),
 		];
 
 		$response = wp_remote_post(
@@ -1272,10 +1400,13 @@ class Baskerville_Cloud {
 		$job_id    = $body['job_id'] ?? null;
 		wpsec_log( "Baskerville Cloud: watchdog submit HTTP={$http_code} job_id=" . ( $job_id ?: 'null' ) );
 		if ( $job_id ) {
-			update_option( self::OPTION_WATCHDOG_JOB, [
-				'job_id'       => $job_id,
-				'submitted_at' => time(),
-			] );
+			update_option(
+				self::OPTION_WATCHDOG_JOB,
+				[
+					'job_id'       => $job_id,
+					'submitted_at' => time(),
+				]
+			);
 			wpsec_log( "Baskerville Cloud: watchdog job={$job_id}" );
 		}
 	}
@@ -1297,7 +1428,10 @@ class Baskerville_Cloud {
 
 		$response = wp_remote_get(
 			self::API_BASE . '/report/' . $pending['job_id'],
-			[ 'timeout' => 10, 'headers' => $this->api_headers() ]
+			[
+				'timeout' => 10,
+				'headers' => $this->api_headers()
+			]
 		);
 
 		if ( is_wp_error( $response ) ) {
@@ -1375,18 +1509,20 @@ class Baskerville_Cloud {
 			'warning' => '#dba617',
 			'alert'   => '#d63638',
 		];
-		$color = $colors[ $status ] ?? '#666666';
+		$color  = $colors[ $status ] ?? '#666666';
 
 		echo '<p><strong style="color:' . esc_attr( $color ) . '">&#9679; ' . esc_html( ucfirst( $status ) ) . '</strong></p>';
 		echo '<p>' . nl2br( esc_html( $text ) ) . '</p>';
 
 		if ( $gen_at ) {
 			echo '<p style="color:#666;font-size:11px">' .
-				esc_html( sprintf(
+				esc_html(
+					sprintf(
 					/* translators: %s: human-readable time ago */
-					__( 'Updated %s ago', 'baskerville-ai-security' ),
-					human_time_diff( $gen_at )
-				) ) .
+						__( 'Updated %s ago', 'baskerville-ai-security' ),
+						human_time_diff( $gen_at )
+					)
+				) .
 				'</p>';
 		}
 	}
@@ -1397,20 +1533,24 @@ class Baskerville_Cloud {
 
 	public function cleanup_snapshots(): void {
 		global $wpdb;
-		$snap_table  = esc_sql( $wpdb->prefix . 'baskerville_snapshots' );
-		$daily_table = esc_sql( $wpdb->prefix . 'baskerville_daily' );
-		$snap_cutoff = gmdate( 'Y-m-d H:i:s', time() - self::SNAPSHOT_RETENTION_H * 3600 );
+		$snap_table   = esc_sql( $wpdb->prefix . 'baskerville_snapshots' );
+		$daily_table  = esc_sql( $wpdb->prefix . 'baskerville_daily' );
+		$snap_cutoff  = gmdate( 'Y-m-d H:i:s', time() - self::SNAPSHOT_RETENTION_H * 3600 );
 		$daily_cutoff = gmdate( 'Y-m-d', time() - 365 * 86400 );
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names are hardcoded literals via esc_sql( $wpdb->prefix . '...' ), never user input; values still use $wpdb->prepare() placeholders
-		$wpdb->query( $wpdb->prepare(
-			"DELETE FROM {$snap_table} WHERE snapshot_at < %s",
-			$snap_cutoff
-		) );
-		$wpdb->query( $wpdb->prepare(
-			"DELETE FROM {$daily_table} WHERE day < %s",
-			$daily_cutoff
-		) );
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$snap_table} WHERE snapshot_at < %s",
+				$snap_cutoff
+			)
+		);
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$daily_table} WHERE day < %s",
+				$daily_cutoff
+			)
+		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
@@ -1419,21 +1559,38 @@ class Baskerville_Cloud {
 	// =========================================================================
 
 	public function register_rest_routes(): void {
-		register_rest_route( 'baskerville/v1', '/query', [
-			'methods'             => 'POST',
-			'callback'            => [ $this, 'rest_submit_query' ],
-			'permission_callback' => function() { return current_user_can( 'manage_options' ); },
-			'args'                => [
-				'question' => [ 'required' => true, 'type' => 'string', 'sanitize_callback' => 'sanitize_textarea_field' ],
-				'period'   => [ 'required' => false, 'type' => 'string', 'default' => '7d', 'sanitize_callback' => 'sanitize_text_field' ],
-			],
-		] );
+		register_rest_route(
+			'baskerville/v1',
+			'/query',
+			[
+				'methods'             => 'POST',
+				'callback'            => [ $this, 'rest_submit_query' ],
+				'permission_callback' => function() { return current_user_can( 'manage_options' ); },
+				'args'                => [
+					'question' => [
+						'required'          => true,
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_textarea_field'
+					],
+					'period'   => [
+						'required'          => false,
+						'type'              => 'string',
+						'default'           => '7d',
+						'sanitize_callback' => 'sanitize_text_field'
+					],
+				],
+			]
+		);
 
-		register_rest_route( 'baskerville/v1', '/query/(?P<job_id>[a-f0-9\-]+)', [
-			'methods'             => 'GET',
-			'callback'            => [ $this, 'rest_poll_query' ],
-			'permission_callback' => function() { return current_user_can( 'manage_options' ); },
-		] );
+		register_rest_route(
+			'baskerville/v1',
+			'/query/(?P<job_id>[a-f0-9\-]+)',
+			[
+				'methods'             => 'GET',
+				'callback'            => [ $this, 'rest_poll_query' ],
+				'permission_callback' => function() { return current_user_can( 'manage_options' ); },
+			]
+		);
 	}
 
 	/**
@@ -1482,7 +1639,10 @@ class Baskerville_Cloud {
 
 		$response = wp_remote_get(
 			self::API_BASE . '/report/' . $job_id,
-			[ 'timeout' => 10, 'headers' => $this->api_headers() ]
+			[
+				'timeout' => 10,
+				'headers' => $this->api_headers()
+			]
 		);
 
 		if ( is_wp_error( $response ) ) {
@@ -1510,38 +1670,48 @@ class Baskerville_Cloud {
 		$cutoff = gmdate( 'Y-m-d', time() - $days * 86400 );
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table names are hardcoded literals via esc_sql( $wpdb->prefix . '...' ), never user input; values still use $wpdb->prepare() placeholders
-		$daily_rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT * FROM {$daily_table} WHERE day >= %s ORDER BY day ASC",
-			$cutoff
-		), ARRAY_A );
+		$daily_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM {$daily_table} WHERE day >= %s ORDER BY day ASC",
+				$cutoff
+			),
+			ARRAY_A
+		);
 
-		$inc_rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT started_at, ended_at, spike_type, spike_factor, reasoning, actions_json
+		$inc_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT started_at, ended_at, spike_type, spike_factor, reasoning, actions_json
 			 FROM {$inc_table}
 			 WHERE DATE(started_at) >= %s ORDER BY started_at ASC",
-			$cutoff
-		), ARRAY_A );
+				$cutoff
+			),
+			ARRAY_A
+		);
 
 		// Always include last 24h of snapshots aggregated into hourly buckets.
 		// This gives the LLM fresh data even before the nightly daily rollup runs.
 		$snap_cutoff = gmdate( 'Y-m-d H:i:s', time() - 86400 );
-		$snap_rows   = $wpdb->get_results( $wpdb->prepare(
-			"SELECT snapshot_at, traffic_count, block_count, challenge_count,
+		$snap_rows   = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT snapshot_at, traffic_count, block_count, challenge_count,
 			        immature_ratio, no_cookie_pct,
 			        ai_traffic_json, known_bots_json, classifications_json, countries_json
 			 FROM {$snap_table}
 			 WHERE snapshot_at >= %s
 			 ORDER BY snapshot_at ASC",
-			$snap_cutoff
-		), ARRAY_A );
+				$snap_cutoff
+			),
+			ARRAY_A
+		);
 
 		// Direct today totals from wp_baskerville_stats — accurate even when snapshots are sparse.
-		$stats_table   = esc_sql( $wpdb->prefix . 'baskerville_stats' );
-		$today_start   = gmdate( 'Y-m-d' ) . ' 00:00:00';
+		$stats_table = esc_sql( $wpdb->prefix . 'baskerville_stats' );
+		$today_start = gmdate( 'Y-m-d' ) . ' 00:00:00';
 		// Use last-24h window to match the Live Bot Dashboard "Blocked Today" counter.
 		$last24h_start = gmdate( 'Y-m-d H:i:s', time() - 86400 );
-		$today_totals  = $wpdb->get_row( $wpdb->prepare(
-			"SELECT
+		$today_totals  = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT
 				COUNT(*) AS traffic_total,
 				SUM(CASE WHEN classification IN ('bad_bot','ai_bot','ai_bot_unverified') THEN 1 ELSE 0 END) AS block_total,
 				COUNT(DISTINCT CASE WHEN classification IN ('bad_bot','ai_bot','ai_bot_unverified') THEN ip END) AS blocked_unique_ips,
@@ -1550,52 +1720,63 @@ class Baskerville_Cloud {
 				COUNT(DISTINCT ip) AS unique_ips
 			 FROM {$stats_table}
 			 WHERE created_at >= %s",
-			$last24h_start
-		), ARRAY_A );
+				$last24h_start
+			),
+			ARRAY_A
+		);
 
 		// Top countries for today (last 24h).
-		$today_countries_rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT COALESCE(NULLIF(country_code,''),'XX') AS country, COUNT(*) AS cnt
+		$today_countries_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT COALESCE(NULLIF(country_code,''),'XX') AS country, COUNT(*) AS cnt
 			 FROM {$stats_table}
 			 WHERE created_at >= %s
 			 GROUP BY country_code
 			 ORDER BY cnt DESC
 			 LIMIT 10",
-			$last24h_start
-		), ARRAY_A );
-		$today_countries = [];
+				$last24h_start
+			),
+			ARRAY_A
+		);
+		$today_countries      = [];
 		foreach ( $today_countries_rows as $r ) {
 			$today_countries[ $r['country'] ] = (int) $r['cnt'];
 		}
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
-		$rollups = array_map( function( $row ) {
-			return [
-				'day'                => $row['day'],
-				'traffic_total'      => (int) $row['traffic_total'],
-				'block_total'        => (int) $row['block_total'],
-				'challenge_total'    => (int) $row['challenge_total'],
-				'incident_count'     => (int) $row['incident_count'],
-				'peak_spike_factor'  => (float) $row['peak_spike_factor'],
-				'immature_ratio_avg' => (float) $row['immature_ratio_avg'],
-				'no_cookie_pct_avg'  => (float) $row['no_cookie_pct_avg'],
-				'ai_traffic'         => json_decode( $row['ai_traffic_json'] ?? '{}', true ) ?: [],
-				'known_bots'         => json_decode( $row['known_bots_json'] ?? '{}', true ) ?: [],
-				'classifications'    => json_decode( $row['classifications_json'] ?? '{}', true ) ?: [],
-				'countries'          => json_decode( $row['countries_json'] ?? '{}', true ) ?: [],
-			];
-		}, $daily_rows );
+		$rollups = array_map(
+			function( $row ) {
+				return [
+					'day'                => $row['day'],
+					'traffic_total'      => (int) $row['traffic_total'],
+					'block_total'        => (int) $row['block_total'],
+					'challenge_total'    => (int) $row['challenge_total'],
+					'incident_count'     => (int) $row['incident_count'],
+					'peak_spike_factor'  => (float) $row['peak_spike_factor'],
+					'immature_ratio_avg' => (float) $row['immature_ratio_avg'],
+					'no_cookie_pct_avg'  => (float) $row['no_cookie_pct_avg'],
+					'ai_traffic'         => json_decode( $row['ai_traffic_json'] ?? '{}', true ) ?: [],
+					'known_bots'         => json_decode( $row['known_bots_json'] ?? '{}', true ) ?: [],
+					'classifications'    => json_decode( $row['classifications_json'] ?? '{}', true ) ?: [],
+					'countries'          => json_decode( $row['countries_json'] ?? '{}', true ) ?: [],
+				];
+			},
+			$daily_rows
+		);
 
-		$incidents = array_map( function( $row ) {
-			return [
-				'started_at'   => $row['started_at'],
-				'ended_at'     => $row['ended_at'],
-				'spike_type'   => $row['spike_type'],
-				'spike_factor' => (float) $row['spike_factor'],
-				'reasoning'    => $row['reasoning'],
-				'actions_json' => $row['actions_json'],
-			];
-		}, $inc_rows );
+		$incidents = array_map(
+			function( $row ) {
+				return [
+					'started_at'   => $row['started_at'],
+					'ended_at'     => $row['ended_at'],
+					'spike_type'   => $row['spike_type'],
+					'spike_factor' => (float) $row['spike_factor'],
+					'reasoning'    => $row['reasoning'],
+					'actions_json' => $row['actions_json'],
+				];
+			},
+			$inc_rows
+		);
 
 		// Aggregate snapshots into hourly buckets, merging JSON histograms.
 		$hourly = [];
@@ -1603,23 +1784,23 @@ class Baskerville_Cloud {
 			$hour = substr( $row['snapshot_at'], 0, 13 ) . ':00'; // YYYY-MM-DD HH:00
 			if ( ! isset( $hourly[ $hour ] ) ) {
 				$hourly[ $hour ] = [
-					'hour'           => $hour,
-					'traffic'        => 0,
-					'blocks'         => 0,
-					'challenges'     => 0,
-					'immature_ratio' => 0.0,
-					'no_cookie_pct'  => 0.0,
-					'_count'         => 0,
-					'ai_traffic'     => [],
-					'known_bots'     => [],
+					'hour'            => $hour,
+					'traffic'         => 0,
+					'blocks'          => 0,
+					'challenges'      => 0,
+					'immature_ratio'  => 0.0,
+					'no_cookie_pct'   => 0.0,
+					'_count'          => 0,
+					'ai_traffic'      => [],
+					'known_bots'      => [],
 					'classifications' => [],
-					'countries'      => [],
+					'countries'       => [],
 				];
 			}
-			$h = &$hourly[ $hour ];
-			$h['traffic']    += (int) $row['traffic_count'];
-			$h['blocks']     += (int) $row['block_count'];
-			$h['challenges'] += (int) $row['challenge_count'];
+			$h                    = &$hourly[ $hour ];
+			$h['traffic']        += (int) $row['traffic_count'];
+			$h['blocks']         += (int) $row['block_count'];
+			$h['challenges']     += (int) $row['challenge_count'];
 			$h['immature_ratio'] += (float) $row['immature_ratio'];
 			$h['no_cookie_pct']  += (float) $row['no_cookie_pct'];
 			$h['_count']++;
@@ -1645,7 +1826,7 @@ class Baskerville_Cloud {
 		foreach ( $hourly as &$h ) {
 			if ( $h['_count'] > 0 ) {
 				$h['immature_ratio'] = round( $h['immature_ratio'] / $h['_count'], 3 );
-				$h['no_cookie_pct']  = round( $h['no_cookie_pct']  / $h['_count'], 3 );
+				$h['no_cookie_pct']  = round( $h['no_cookie_pct'] / $h['_count'], 3 );
 			}
 			unset( $h['_count'] );
 			// PHP encodes empty arrays as [] but FastAPI expects {} for dict fields.
@@ -1664,14 +1845,14 @@ class Baskerville_Cloud {
 			'question'         => $question,
 			'period'           => $period,
 			'today_totals'     => $today_totals ? [
-				'traffic_total'       => (int) $today_totals['traffic_total'],
-				'block_total'         => (int) $today_totals['block_total'],
-				'blocked_unique_ips'  => (int) $today_totals['blocked_unique_ips'],
-				'firewall_block_total'=> (int) $today_totals['firewall_block_total'],
-				'challenge_total'     => (int) $today_totals['challenge_total'],
-				'unique_ips'          => (int) $today_totals['unique_ips'],
-				'countries'           => $today_countries ?: new stdClass(),
-				'note'                => 'Last-24h counts matching live dashboard. block_total = detected bad-bot requests; firewall_block_total = requests with explicit 403 firewall block.',
+				'traffic_total'        => (int) $today_totals['traffic_total'],
+				'block_total'          => (int) $today_totals['block_total'],
+				'blocked_unique_ips'   => (int) $today_totals['blocked_unique_ips'],
+				'firewall_block_total' => (int) $today_totals['firewall_block_total'],
+				'challenge_total'      => (int) $today_totals['challenge_total'],
+				'unique_ips'           => (int) $today_totals['unique_ips'],
+				'countries'            => $today_countries ?: new stdClass(),
+				'note'                 => 'Last-24h counts matching live dashboard. block_total = detected bad-bot requests; firewall_block_total = requests with explicit 403 firewall block.',
 			] : null,
 			'daily_rollups'    => $rollups,
 			'recent_snapshots' => $recent_snapshots,
