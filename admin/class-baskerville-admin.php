@@ -4389,6 +4389,7 @@ class Baskerville_Admin {
 		$challenge_provider = isset($options['challenge_provider']) ? $options['challenge_provider'] : 'altcha';
 		$turnstile_enabled  = isset($options['turnstile_enabled']) ? $options['turnstile_enabled'] : false;
 		$altcha_enabled     = !isset($options['altcha_enabled']) || $options['altcha_enabled'];
+		$altcha_https       = Baskerville_Altcha::is_https_available();
 		$altcha_max_number  = isset($options['altcha_max_number']) ? (int) $options['altcha_max_number'] : 100000;
 		$altcha_req_click   = !empty($options['altcha_require_click']);
 		$site_key           = isset($options['turnstile_site_key']) ? $options['turnstile_site_key'] : '';
@@ -4440,6 +4441,13 @@ class Baskerville_Admin {
 				<p class="description">
 					<?php esc_html_e('Self-hosted PoW challenge. Verification happens entirely on your server — no external API calls.', 'baskerville-ai-security'); ?>
 				</p>
+				<?php if (!$altcha_https): ?>
+					<div class="notice notice-warning inline">
+						<p><strong><?php esc_html_e('Altcha requires HTTPS', 'baskerville-ai-security'); ?></strong></p>
+						<p><?php esc_html_e('This page or the configured Site Address uses HTTP. Altcha is automatically skipped on forms and security challenge pages because verification requires HTTPS. Enable HTTPS with a valid certificate and update your WordPress URLs to use Altcha.', 'baskerville-ai-security'); ?></p>
+						<p><?php esc_html_e('Your saved Altcha settings will apply once HTTPS is in use.', 'baskerville-ai-security'); ?></p>
+					</div>
+				<?php endif; ?>
 				<table class="form-table" role="presentation">
 					<tr>
 						<th scope="row"><?php esc_html_e('Altcha on forms', 'baskerville-ai-security'); ?></th>
@@ -4737,6 +4745,10 @@ class Baskerville_Admin {
 
 			<?php if ($challenge_provider === 'altcha'): ?>
 
+				<?php if (!$altcha_https): ?>
+					<p><?php esc_html_e('Altcha cannot be tested over HTTP. Enable HTTPS to test the widget.', 'baskerville-ai-security'); ?></p>
+				<?php else: ?>
+
 				<p><?php esc_html_e('The Altcha PoW widget should appear below and solve automatically (or after a click if "Require click" is on):', 'baskerville-ai-security'); ?></p>
 
 				<div id="altcha-test-container" class="baskerville-test-container">
@@ -4771,6 +4783,8 @@ class Baskerville_Admin {
 					});
 				})();
 				</script>
+
+				<?php endif; ?>
 
 			<?php elseif (empty($site_key)): ?>
 				<div class="baskerville-warning-box">

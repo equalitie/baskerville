@@ -67,10 +67,22 @@ class Baskerville_Altcha {
 	}
 
 	public function is_enabled() {
-		return $this->enabled;
+		return $this->enabled && self::is_https_available();
+	}
+
+	/**
+	 * Both the current page and the challenge endpoint must use HTTPS.
+	 */
+	public static function is_https_available() {
+		return is_ssl() && wp_parse_url(home_url('/'), PHP_URL_SCHEME) === 'https';
 	}
 
 	public function init() {
+		// Skip widgets, form validation and challenge routes on HTTP.
+		if (!self::is_https_available()) {
+			return;
+		}
+
 		add_action('init', array($this, 'register_routes'));
 		add_filter('query_vars', array($this, 'add_query_vars'));
 		add_action('template_redirect', array($this, 'handle_routes'), 1);
@@ -218,7 +230,7 @@ class Baskerville_Altcha {
 	// ── Challenge decision (same interface as Baskerville_Turnstile) ────────
 
 	public function should_challenge($score, $baskerville_id) {
-		if (!$this->enabled) {
+		if (!$this->is_enabled()) {
 			return false;
 		}
 
