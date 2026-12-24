@@ -407,7 +407,7 @@ class Baskerville_Firewall
 			// Rate-limited per IP so it can't be used for the FPM-saturation flood described above.
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			$is_altcha_json = filter_has_var(INPUT_GET, 'baskerville_altcha_challenge')
-				|| preg_match('~^/baskerville-altcha-challenge/?$~', (string) (parse_url($request_uri, PHP_URL_PATH) ?? ''));
+				|| preg_match('~^/baskerville-altcha-challenge/?$~', (string) (wp_parse_url($request_uri, PHP_URL_PATH) ?? ''));
 			if ($is_altcha_json && $this->core->fc_inc_in_window("altcha_json_banned:{$ip}", 60) <= 20) {
 				return;
 			}
